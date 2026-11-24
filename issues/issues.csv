@@ -298,3 +298,276 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** prompts
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+"[P1] Treat empty, failed and cut-off model calls as failures","**Priority:** 1
+
+**Why.** A call that fails or returns no text counts as done. With every answer empty the run exits 0, writes a standard from script answers alone, and 'stdx check' reports 0 problems. The reject rate counts lines, so it reads 0%, and an empty answer is cached and never asked again.
+
+**Files.** src/stdx/model.py, src/stdx/observe.py, src/stdx/cli.py, src/stdx/render.py, README.md, tests/test_other_paths.py, tests/test_pipeline.py
+
+**Do.** In HttpModel.complete read finish_reason; treat empty content and finish_reason 'length' as errors, and do not cache them. In run_observe count failed calls and the question and unit pairs still unanswered after the retry, and add both to the stage summary and to run_report.md. Stop the stage with its own exit code when either share is above a new threshold. In cluster, avoid and draft turn an HTTP error into SystemExit with the server's message.
+
+**Done when.** Tests with a stub endpoint show that all-empty answers stop observe-r1 with a non-zero exit and leave no raw file, that an HTTP 400 on every call does the same and prints the response body, and that run_report.md has an unanswered column.
+
+**Suggested labels:** model, reliability
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Strip thinking text before parsing and allow extra request parameters,"**Priority:** 1
+
+**Why.** A reasoning model can put its thinking in the answer text. Answer-shaped lines inside it were accepted as findings in observe, cluster, avoid and draft. The request holds only the model, messages, temperature and max_tokens, so an operator cannot send the server's switch for thinking.
+
+**Files.** src/stdx/parse.py, src/stdx/model.py, src/stdx/config.py, src/stdx/data/stdx.example.toml, docs/offline-setup.md, tests/test_parse.py, tests/test_other_paths.py
+
+**Do.** Add strip_reasoning(text) to parse.py. It removes blocks wrapped in think tags, and any text before a closing think tag that has no opening tag. Call it before every parser. Add a [model.extra_body] table that is merged into the request body. Describe both in docs/offline-setup.md, with the server settings an operator must check: context length, thinking mode and chat template.
+
+**Done when.** Tests show that an answer with a thinking block holding A, C and R lines parses the same as the answer without the block, and that a key under [model.extra_body] appears in the request.
+
+**Suggested labels:** model, parser
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Stop starred and NA answers from creating rules,"**Priority:** 1
+
+**Why.** An option that ends in a star (the 'not there' options) needs no line or anchor but votes as evidence, and NA answers are dropped before counting. A model that names the usual option for a construct the code does not have then supplies the only evidence, and all of it agrees. In a simulation, 5% of such answers produced rules such as 'We use async await' for code with no async in it, with no warning.
+
+**Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/config.py, src/stdx/schemas/tally_entry.schema.json, docs/file-contracts.md, src/stdx/prompts/observe_system.txt, src/stdx/prompts/observe_user.txt, tests/test_tally.py
+
+**Do.** Store for each question the number of files asked, answered NA and answered with a starred option. Add thresholds.min_evidence_share: below it the standing is 'insufficient'. Start at 0.2 and calibrate it in the pilot. Render a winner that is a starred option as 'not seen in the sample', never as a practice. Make the two observe prompts agree on when to answer NA and when to pick a starred option.
+
+**Done when.** Tests show that a question with evidence in 10% of the files asked is 'insufficient', and that a question whose every answer is a starred option states no practice. The prompt change is noted in CHANGELOG.md.
+
+**Suggested labels:** tally, statistics, prompts
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Show what consensus and stable are counted over,"**Priority:** 1
+
+**Why.** Consensus is a share of the repos that happened to give evidence. The demo calls NAM-05 a team-wide practice on '2 of 2 repos, 3 of 3 files' although it has three production repos, and a repo with one file has a full vote. 'Stable under resampling' redraws only the files with evidence, so it says nothing about model error or about a different sample.
+
+**Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/config.py, docs/design.md, tests/test_tally.py, tests/test_pipeline.py
+
+**Do.** Print on every rule the number of production repos in the run beside the repos with evidence, and the files asked beside the files with evidence (item 26 stores that count). Call a rule 'Team-wide practice' only when every production repo gave evidence; otherwise name the repos that gave none. Add thresholds.min_files_per_repo, the evidence a repo needs before its vote counts. Reword the stability flag to say that only files with evidence were redrawn.
+
+**Done when.** The demo rule NAM-05 shows 2 of 3 production repos and is not called team-wide, and a test shows that a repo with one file does not vote at the default setting.
+
+**Suggested labels:** tally, statistics
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Strengthen the anchor check,"**Priority:** 1
+
+**Why.** An answer is accepted when its anchor is any text found on the cited line, so one character is enough and a wrong option passes: 'full_words' was accepted for the line 'def ld_cfg(p):' with the anchor 'e'. The example lines in the prompt are accepted when a model copies them. A comment that claims something is accepted as proof of it.
+
+**Files.** src/stdx/parse.py, src/stdx/prompts/observe_user.txt, src/stdx/schemas/answer.schema.json, docs/file-contracts.md, tests/test_parse.py
+
+**Do.** In find_anchor require at least three characters, one of them a letter or digit, and refuse an anchor that is only a keyword of the language. Change the example in observe_user.txt to question ids that are not in the bank, so a copied example line is rejected as an unknown question. For Python, mark an answer whose anchor lies wholly inside a comment (lang_python.mask_python shows this) so the tally can count such answers apart.
+
+**Done when.** Tests show that 'A|U1|NAM-06|full_words|41|e' is rejected, that every example line in the prompt is rejected, and that an answer anchored on a comment carries the mark.
+
+**Suggested labels:** parser, prompts
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Key cached answers on the model and the question text,"**Priority:** 1
+
+**Why.** Call ids hash question ids and prompt templates but not the question wording, its options, the model name or the sampling settings. After a question is reworded or the model is changed, old answers are reused without a word. A half-written answer file is trusted for good, and the draft retry sends the same prompt and gets its own cached answer back.
+
+**Files.** src/stdx/plan.py, src/stdx/model.py, src/stdx/observe.py, src/stdx/draft.py, src/stdx/util.py, src/stdx/cli.py, README.md, tests/test_pipeline.py
+
+**Do.** Add each question's text and options, model.name, temperature and max_output_tokens to the hash in make_calls and in cached_complete. Write every working file to a temporary name and move it into place with os.replace. Give the draft retry its own cache key. Add 'stdx reask CALL_ID', which removes one cached answer, so that nobody edits obs/raw by hand.
+
+**Done when.** Tests show that rewording a question or changing model.name plans new calls, that an interrupted write leaves no partial file, and that reask followed by resume sends exactly one call.
+
+**Suggested labels:** reproducibility, model
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P1] Add a context window setting and fit every call to it,"**Priority:** 1
+
+**Why.** Nothing checks a prompt against the model's window. On ordinary Python the largest default call was about 105,000 characters, which is 35k to 44k tokens with the answer. Clustering sends up to 150 notes whatever the settings, the per-repo outline is sent whole, and the avoid prompt grows with the seed list. A full answer is about 2,500 tokens by the tool's own estimate against a cap of 2,000.
+
+**Files.** src/stdx/config.py, src/stdx/plan.py, src/stdx/cluster.py, src/stdx/measure.py, src/stdx/avoid.py, src/stdx/data/stdx.example.toml, docs/pilot.md, docs/decisions.md, tests/test_pipeline.py
+
+**Do.** Add model.context_tokens and call.reasoning_tokens. In plan, measure each assembled prompt and stop with advice when the prompt plus max_output_tokens plus reasoning_tokens is over the window; print the largest call in A_review.md. Refuse max_unit_tokens above a third of code_tokens. Size cluster batches, the outline and the avoid lists from the same budget. Raise the default max_output_tokens to cover max_units times the questions asked, plus notes. Replace the 15k, 30k and 60k pilot sizes with sizes for 8k, 16k and 32k windows.
+
+**Done when.** Tests show that a config that cannot fit an 8k window is refused before any call, and that with context_tokens = 8000 no observe, cluster or avoid prompt in the demo is over budget.
+
+**Suggested labels:** model, config, pilot
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Run git safely in repositories we do not trust,"**Priority:** 2
+
+**Why.** inventory runs git ls-files, status and log inside each repo. A repo that arrives as a directory or an archive can carry a .git/config that makes those commands run a program: a file system monitor, a hook, a filter driver or a signature program. All four ran in the review.
+
+**Files.** src/stdx/inventory.py, docs/offline-setup.md, tests/test_pipeline.py
+
+**Do.** Give every git call '-c core.fsmonitor=false -c core.hooksPath=/dev/null -c log.showSignature=false --no-optional-locks', the environment GIT_CONFIG_NOSYSTEM=1 and GIT_CONFIG_GLOBAL=/dev/null, and a timeout. Find a dirty tree without running a clean or smudge filter, for example by hashing files and comparing with 'git ls-tree -r HEAD'. When git fails, raise SystemExit with git's own message, such as its 'dubious ownership' hint. Say in docs/offline-setup.md that repos should be fresh clones made by the operator.
+
+**Done when.** A test repo whose .git/config sets core.fsmonitor, a hooks path, a clean filter, and gpg.program with log.showSignature runs none of them during inventory.
+
+**Suggested labels:** security, git
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Read only regular files inside the repo and mask secrets in snippets,"**Priority:** 2
+
+**Why.** The rule that symlinks are not followed covers one loop. A requirements file linked to a credentials file outside the repo was read and its line printed in the standard, a linked directory was followed, and a link to /dev/zero used up memory. Credentials in code are copied as examples into the standard, the tallies and the audit sample.
+
+**Files.** src/stdx/util.py, src/stdx/inventory.py, src/stdx/measure.py, src/stdx/prompts.py, src/stdx/tally.py, src/stdx/render.py, src/stdx/cli.py, tests/test_measure.py, tests/test_pipeline.py
+
+**Do.** Add safe_read(root, relative) that refuses a path with a symlink in any part, anything that is not a regular file, and files over MAX_BYTES. Use it for every read of repo content. Add mask_secrets(line) that blanks the value in assignments to names such as token, secret, password and key, and the credentials in URLs. Apply it to every snippet written under out/.
+
+**Done when.** Tests show that a symlinked requirements file and a symlinked directory are skipped and counted in the inventory, and that the line API_TOKEN = ""abc123"" appears in the standard with its value masked.
+
+**Suggested labels:** security
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Keep model traffic on the configured endpoint,"**Priority:** 2
+
+**Why.** The HTTP client takes proxy settings from the environment and follows redirects. With http_proxy set and no_proxy unset, the call to the default localhost endpoint went to the proxy with the source code and the API key. A 302 answer sent the key to another host, and that host's reply was stored as a model answer.
+
+**Files.** src/stdx/model.py, src/stdx/config.py, src/stdx/data/stdx.example.toml, docs/offline-setup.md, tests/test_other_paths.py
+
+**Do.** Build the opener with ProxyHandler({}) and a handler that refuses redirects. Add model.use_env_proxy, false by default, for sites that must use a proxy. Warn when the endpoint is plain http and not a loopback address.
+
+**Done when.** Tests show that with http_proxy set the request still goes straight to the endpoint, and that a 302 raises an error and stores no answer.
+
+**Suggested labels:** security, model
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Escape repository text in Markdown and CSV outputs,"**Priority:** 2
+
+**Why.** File names, code lines and model text are written into the outputs as they are. A directory name with a newline in it forged a rule block in the standard, a name with pipes broke a table, and cells that start with an equals sign reached deviations.csv and audit_sample.csv.
+
+**Files.** src/stdx/util.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/tally.py, src/stdx/cli.py, src/stdx/inventory.py, tests/test_pipeline.py
+
+**Do.** Add md_text(value) that escapes Markdown and HTML and removes control characters. Use it, or md_cell, for every value that comes from a repo or from the model. Mark a file excluded when its path holds a control character. Put a single quote in front of CSV cells that start with =, +, - or @.
+
+**Done when.** A test repo with a newline, a pipe and an HTML tag in its file names renders a standard with no extra heading and no broken table, and no CSV cell starts with a formula character.
+
+**Suggested labels:** security, render
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Bound avoid-list regexes and survive files that cannot be parsed,"**Priority:** 2
+
+**Why.** Avoid patterns run on every file with no time limit. A pattern with a nested quantifier passed its self-test and then hung on an ordinary line of the demo. One file can also stop a stage with a traceback: a deeply nested expression, a path that starts with @, a file name that is not UTF-8, a broken pyproject.toml or a dangling link.
+
+**Files.** src/stdx/parse.py, src/stdx/avoid.py, src/stdx/lang_python.py, src/stdx/inventory.py, src/stdx/measure.py, tests/test_parse.py, tests/test_measure.py
+
+**Do.** In pattern_problem refuse nested quantifiers such as (a+)+. Run each pattern's search in a child process with a time budget, and report a pattern that runs out as 'not searched: timed out'. Catch RecursionError, MemoryError, ValueError and decode errors per file, mark the file 'unparsed' and carry on. Read git output with -z.
+
+**Done when.** Tests show that a nested-quantifier pattern is refused or timed out and never hangs, and that each file above gives an 'unparsed' entry and exit 0.
+
+**Suggested labels:** security, avoid, reliability
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P3] Fix Checkpoint B rendering and stop publishing example seeds,"**Priority:** 3
+
+**Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
+
+**Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py
+
+**Do.** Recompute the repo counts, the deviations and the example for the decided winner. Check decisions.toml when it is loaded: known rule ids, winners that are options of their question, known keys; on error name the file and the key. Write a decisions.toml template with the valid options beside B_review.md. Use the packaged seeds only when the config asks for them, as the demo config should.
+
+**Done when.** Tests show that a settled split lists the repos that follow and deviate from the chosen option, that an unknown winner is refused, and that a run with no seed file has no 'Example seed' row.
+
+**Suggested labels:** tally, render, avoid
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P3] Give notes stable ids and keep single declared rules,"**Priority:** 3
+
+**Why.** Note ids are positions and are renumbered on every rebuild. After round 2 a cluster can point at other notes: 'do not use eval' was cited to a file that does not say it. The cluster prompt sends single notes to MISC and MISC is dropped, so a rule stated once in a team document is lost. Declared notes are clustered as kind 'avoid', which turned 'function names use snake_case' into a prohibition. The mock hides all three.
+
+**Files.** src/stdx/observe.py, src/stdx/cluster.py, src/stdx/avoid.py, src/stdx/mock.py, src/stdx/prompts/cluster_user.txt, src/stdx/schemas/note.schema.json, docs/file-contracts.md, tests/test_pipeline.py
+
+**Do.** Make note_id a hash of the unit, kind, line and text. Keep avoid and declared notes that end in MISC as single items. Cluster declared notes apart from avoid notes, and render a declared rule that is not a prohibition as declared, not prohibited. Let the mock emit notes in round 2 and follow the MISC instruction, and say so in its docstring.
+
+**Done when.** A test with notes in both rounds shows that every avoid item cites the note it came from, and that a rule stated once in CONTRIBUTING.md still reaches the standard.
+
+**Suggested labels:** clustering, avoid
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+"[P3] Make --dry-run, --limit and lenses do what they say","**Priority:** 3
+
+**Why.** 'run-all --dry-run --from-stage observe-r1' sends avoid and draft calls and writes a standard. 'resume --limit N' carries on to later stages with a partial round. A lens dropped from the config still has its rules tallied and drafted, and its deviations listed. Single-stage commands skip the reject-rate stop, and docs/pilot.md runs observe-r1 that way.
+
+**Files.** src/stdx/cli.py, src/stdx/tally.py, src/stdx/draft.py, src/stdx/render.py, docs/pilot.md, README.md, tests/test_pipeline.py
+
+**Do.** Make every model stage honour --dry-run. Stop run-all and resume after a stage that still has pending calls. Filter tally, draft and render by the configured lenses. Apply the reject-rate stop to single-stage commands.
+
+**Done when.** Tests show that a dry run writes no raw file in any stage, that a limited resume stops at the unfinished round, and that a dropped lens leaves no rule and no deviation in the standard.
+
+**Suggested labels:** cli
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+"[P3] Validate the config, make check thorough and show progress","**Priority:** 3
+
+**Why.** Unknown keys and wrong types are merged without a word, so a typo such as code_token changes nothing. Values such as retries = -1, a questions path that does not exist, or a majority threshold above the consensus threshold gut a run that still exits 0. 'stdx check' crashes when a required field is missing and does not see duplicate ids, dangling parents or deleted answer files. A long stage prints nothing until it ends.
+
+**Files.** src/stdx/config.py, src/stdx/schema.py, src/stdx/cli.py, src/stdx/observe.py, tests/test_other_paths.py, tests/test_pipeline.py
+
+**Do.** In validate_config refuse keys that are not in DEFAULTS, check types and ranges, and check relations: majority below consensus, max_unit_tokens below code_tokens, files named under [paths] exist. In check report a missing field as a problem, and test for unique ids, known parents, a raw file for each finished call and answers that match their unit. In observe log one line for every 10 finished calls with the count, the errors and the time taken.
+
+**Done when.** Tests show that each config above is refused with a message that names the key, that check reports each corruption above and exits 4, and that observe prints progress.
+
+**Suggested labels:** config, cli, reliability
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+"[P3] Be exact about pinned commits, shallow clones and Python versions","**Priority:** 3
+
+**Why.** File content always comes from the working tree. A pin only has to match the start of HEAD, a dirty tree gives a warning, and the standard says 'at pinned commits' even for plain directories. A shallow clone has no history, so the recency filter keeps every file and says nothing. Script answers differ between Python versions, because an older parser cannot read newer syntax.
+
+**Files.** src/stdx/inventory.py, src/stdx/render.py, src/stdx/measure.py, docs/offline-setup.md, tests/test_pipeline.py
+
+**Do.** Require a full commit hash for a pin. Refuse a dirty tree unless a flag allows it. Print in the standard how many repos were pinned, unpinned, dirty or plain directories. Find a shallow clone with 'git rev-parse --is-shallow-repository' and stop unless recency_months is 0. List in run_report.md the files this Python version could not parse, and say in docs/offline-setup.md that two runs compare only on the same Python version.
+
+**Done when.** Tests show that a dirty tree and a shallow clone are refused with advice, and that the demo standard does not say 'at pinned commits'.
+
+**Suggested labels:** git, reproducibility
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P2] Stop wrong script answers and silent gaps outside Python,"**Priority:** 2
+
+**Why.** Outside Python, scripts measure only file-name case and test location, and both can be wrong. Rust tests inside source files are never seen, a Go consensus on snake_case rested on the test-file suffix that Go requires, and .h files always count as C. A large file is cut into windows that can start inside a function, and at most two are read: a 3,010-line C file was read to line 1495. Files with an unknown extension are counted and never listed. Items 3, 4 and 5 add coverage; this item removes wrong answers.
+
+**Files.** src/stdx/inventory.py, src/stdx/measure.py, src/stdx/plan.py, src/stdx/util.py, src/stdx/render.py, docs/design.md, tests/test_measure.py, tests/test_pipeline.py
+
+**Do.** List unrecognised extensions with their counts in A_review.md. Give no script answer for file names a language requires, or for test location in a language whose tests can live in the source file. Decide the language of a .h file from the other files in its directory. Cut C-like files at a closing brace in the first column. Print in the standard what share of each long file was read. Correct docs/design.md, which says large files are cut at top-level definitions.
+
+**Done when.** Tests show that a Rust file with a #[cfg(test)] module gets no 'separate_tree' answer, that a header beside .cpp files is cpp, and that Checkpoint A lists unrecognised extensions.
+
+**Suggested labels:** language, script-measure
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P4] Write the agreed rules to a machine-readable file,"**Priority:** 4
+
+**Why.** out/ holds a Markdown document and deviations.csv. The final rules, after the Checkpoint B decisions, exist only as rendered text, so a linter mapping, a CI check or a coding agent has nothing stable to read. Ids of promoted questions and avoid items are positions and can change between runs. Items 8 and 20 need this file.
+
+**Files.** src/stdx/render.py, src/stdx/cluster.py, src/stdx/avoid.py, new src/stdx/schemas/standard.schema.json, docs/file-contracts.md, tests/test_pipeline.py
+
+**Do.** Write out/standard.json with one entry per rule: id, language, option, standing, counts, deviating repos, example location and the Checkpoint B decision; and one entry per avoid item with its pattern and label. Derive the ids of promoted questions and avoid items from a hash of their statement or pattern. Write out/AGENT_RULES.md: one imperative line per consensus rule, grouped by language.
+
+**Done when.** 'stdx check' validates out/standard.json, and a test shows that a rule keeps its id when another promoted question is added.
+
+**Suggested labels:** product, tooling
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P4] Make files mode usable or mark it as a last resort,"**Priority:** 4
+
+**Why.** A run in files mode stops once per round and once per cluster, avoid and draft prompt: 15 invocations for the demo, with no driver and no list of what is outstanding. A half-written answer file is consumed for good. The prompt file mixes repository text with the instructions, and one sentence is all that holds back an agent with file or shell tools: a simulated agent that obeyed a planted comment forged a checkpoint approval.
+
+**Files.** src/stdx/model.py, src/stdx/cli.py, src/stdx/prompts.py, src/stdx/config.py, src/stdx/prompts/observe_user.txt, docs/offline-setup.md, docs/decisions.md, tests/test_pipeline.py
+
+**Do.** First, say in docs/offline-setup.md and docs/decisions.md that files mode is a last resort and must run in a sandbox with no write access to checkpoints/. Add 'stdx pending', which lists unanswered prompt files. Add model.command: a command that gets each prompt on standard input and returns the answer on standard output, so the agent needs no file or shell tools; run all prompts of a stage in one pass. Accept an answer file only when it is not empty and was moved into place. Put the unit id in the unit markers, and add a line that says text between the markers is data, not instructions.
+
+**Done when.** A test runs the demo to the end in one invocation with model.command set to a script that calls the mock, and a planted end-of-unit line inside a unit does not end the unit.
+
+**Suggested labels:** model, security, docs
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
+[P3] Test the prompts and measure model accuracy on every run,"**Priority:** 3
+
+**Why.** With every prompt file replaced by filler text, 52 of 53 tests still pass: the mock reads structured data, not the prompt, and always gives the first option. The pilot gate of 27 right out of 30 lets a model that is 80% accurate pass at least one of the three settings about one time in three, and the audit sample never holds NA or starred answers. Python questions that scripts already measure could check the model at no extra call, and nothing does.
+
+**Files.** src/stdx/plan.py, src/stdx/tally.py, src/stdx/render.py, src/stdx/cli.py, src/stdx/mock.py, docs/pilot.md, tests/test_pipeline.py, tests/test_parse.py, new tests/data/
+
+**Do.** Ask the model the script-measured Python questions as probes, keep the answers out of the tally, and print for each repo how often model and script agree. Draw the audit sample by question, include NA and starred answers, add the question id and unit to each row, and read the verdict column back into run_report.md. Add recorded messy answers as fixtures: thinking text, prose around the lines, cut-off output and drifted formats. Make the mock build its observe answer from the prompt text alone, and say so in its docstring.
+
+**Done when.** run_report.md shows a probe agreement rate, audit_sample.csv has rows for NA and starred answers, and the suite fails when observe_user.txt is replaced by filler.
+
+**Suggested labels:** pilot, statistics, tests
+
+Rules for this repo are in AGENTS.md: standard library only, tests with every change."
