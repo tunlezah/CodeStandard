@@ -1,0 +1,246 @@
+"""Configuration, defaults, question bank and the run context."""
+
+import copy
+import csv
+import json
+import re
+import tomllib
+from pathlib import Path
+
+from .util import read_text
+
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+LENS_NAMES = {
+    "NAM": "Naming",
+    "DOC": "Comments and documentation",
+    "STR": "Structure and layout",
+    "ERR": "Errors and logging",
+    "TYP": "Types, state and idioms",
+    "DEP": "Dependencies and interfaces",
+    "TST": "Testing",
+    "SEC": "Security and robustness",
+    "ARC": "Architecture",
+}
+
+DEFAULTS = {
+    "team": "Team",
+    "purpose": "descriptive",
+    "seed": 1,
+    "workdir": "stdx-work",
+    "repos": [],
+    "exclude_globs": [
+        "**/vendor/**",
+        "**/third_party/**",
+        "**/node_modules/**",
+        "**/generated/**",
+        "**/testdata/**",
+        "**/*.min.*",
+        "**/.venv/**",
+        "**/dist/**",
+        "**/build/**",
+    ],
+    "languages": [],
+    "min_files_per_language": 30,
+    "recency_months": 24,
+    "sample": {
+        "files_per_repo_per_language": 60,
+        "strata": ["src", "test", "script"],
+        "round2_fraction": 0.5,
+        "min_per_area": 3,
+        "max_chunks_per_file": 2,
+    },
+    "areas": {},
+    "call": {
+        "code_tokens": 30000,
+        "max_units": 6,
+        "max_unit_tokens": 8000,
+        "max_questions": 12,
+        "max_output_tokens": 2000,
+        "max_notes_per_unit": 5,
+        "temperature": 0,
+        "retries": 1,
+    },
+    "lenses": list(LENS_NAMES),
+    "thresholds": {
+        "repo_follows": 0.70,
+        "consensus_repos": 0.80,
+        "majority_repos": 0.50,
+        "min_evidence_units": 10,
+        "promote_min_files": 5,
+        "promote_min_repos": 2,
+        "rare_max_files": 3,
+        "stage_stop_reject_rate": 0.10,
+        "stable_share": 0.90,
+    },
+    "weighting": "per_repo",
+    "declared_vs_observed": "report_both",
+    "evidence": "snippets",
+    "rationale": "recorded_only",
+    "model": {
+        "mode": "http",
+        "endpoint": "http://localhost:4000/v1",
+        "name": "",
+        "api_key_env": "STDX_API_KEY",
+        "concurrency": 4,
+        "timeout_s": 300,
+    },
+    "paths": {"questions": "", "prompts_dir": "", "avoid_seeds": ""},
+}
+
+ENUMS = {
+    "purpose": {"descriptive", "normative"},
+    "weighting": {"per_repo"},
+    "declared_vs_observed": {"report_both"},
+    "evidence": {"snippets", "paths", "none"},
+    "rationale": {"recorded_only"},
+}
+TIERS = {"production", "research", "excluded"}
+MODEL_MODES = {"http", "mock", "files"}
+
+
+def _merge(base, extra):
+    for key, value in extra.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def load_config(path):
+    """Read a .toml or .json config (or .yaml when PyYAML is installed) and apply defaults."""
+    path = Path(path)
+    if not path.exists():
+        raise SystemExit(f"config not found: {path}")
+    if path.suffix == ".toml":
+        raw = tomllib.loads(read_text(path))
+    elif path.suffix == ".json":
+        raw = json.loads(read_text(path))
+    elif path.suffix in (".yaml", ".yml"):
+        try:
+            import yaml
+        except ImportError:
+            raise SystemExit("YAML config needs PyYAML; use .toml or .json for a dependency-free run")
+        raw = yaml.safe_load(read_text(path))
+    else:
+        raise SystemExit(f"unsupported config type: {path.suffix}")
+    cfg = _merge(copy.deepcopy(DEFAULTS), raw)
+    validate_config(cfg, path)
+    return cfg
+
+
+def validate_config(cfg, path):
+    errors = []
+    for key, allowed in ENUMS.items():
+        if cfg[key] not in allowed:
+            errors.append(f"{key} must be one of {sorted(allowed)} (got {cfg[key]!r})")
+    if cfg["model"]["mode"] not in MODEL_MODES:
+        errors.append(f"model.mode must be one of {sorted(MODEL_MODES)}")
+    if not cfg["repos"]:
+        errors.append("at least one [[repos]] entry is required")
+    names = set()
+    for repo in cfg["repos"]:
+        name = repo.get("name", "")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+            errors.append(f"repo name {name!r} must use only letters, digits, dot, dash, underscore")
+        if name in names:
+            errors.append(f"duplicate repo name {name!r}")
+        names.add(name)
+        if not repo.get("path"):
+            errors.append(f"repo {name!r} needs a path")
+        repo.setdefault("tier", "production")
+        repo.setdefault("commit", "")
+        if repo["tier"] not in TIERS:
+            errors.append(f"repo {name!r} tier must be one of {sorted(TIERS)}")
+        # relative repo paths are taken relative to the config file
+        if repo.get("path") and not Path(repo["path"]).is_absolute():
+            repo["path"] = str((path.parent / repo["path"]).resolve())
+    for lens in cfg["lenses"]:
+        if lens not in LENS_NAMES:
+            errors.append(f"unknown lens {lens!r}")
+    for key in ("repo_follows", "consensus_repos", "majority_repos", "stage_stop_reject_rate", "stable_share"):
+        if not 0 <= cfg["thresholds"][key] <= 1:
+            errors.append(f"thresholds.{key} must be between 0 and 1")
+    if errors:
+        raise SystemExit("config errors:\n  " + "\n  ".join(errors))
+
+
+def load_questions(paths):
+    """Load question rows from one or more CSV files. A trailing * on an option marks 'not there'."""
+    rows, seen = [], set()
+    for path in paths:
+        if not Path(path).exists():
+            continue
+        with open(path, newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                options = [o.strip() for o in row["options"].split(";") if o.strip()]
+                question = {
+                    "id": row["id"].strip(),
+                    "lens": row["lens"].strip(),
+                    "applies_to": row["applies_to"].strip(),
+                    "source": row["source"].strip(),
+                    "lang": (row.get("lang") or "").strip(),
+                    "question": row["question"].strip(),
+                    "statement": (row.get("statement") or "").strip(),
+                    "options": [o.rstrip("*") for o in options],
+                    "absent": [o.rstrip("*") for o in options if o.endswith("*")],
+                }
+                problems = []
+                if question["id"] in seen:
+                    problems.append("duplicate id")
+                if question["lens"] not in LENS_NAMES:
+                    problems.append("unknown lens")
+                if question["applies_to"] not in ("src", "test", "any", "outline"):
+                    problems.append("bad applies_to")
+                if question["source"] not in ("model", "script"):
+                    problems.append("bad source")
+                if len(question["options"]) < 2:
+                    problems.append("needs two or more options")
+                if problems:
+                    raise SystemExit(f"{path}: question {question['id']!r}: {', '.join(problems)}")
+                seen.add(question["id"])
+                rows.append(question)
+    return rows
+
+
+class Ctx:
+    """Everything a stage needs: the config, the working directory and the packaged data."""
+
+    def __init__(self, cfg, workdir):
+        self.cfg = cfg
+        self.workdir = Path(workdir)
+        self._questions = None
+
+    def p(self, relative):
+        return self.workdir / relative
+
+    def repo(self, name):
+        return next(r for r in self.cfg["repos"] if r["name"] == name)
+
+    @property
+    def bank_path(self):
+        return Path(self.cfg["paths"]["questions"] or PACKAGE_DIR / "data" / "questions.csv")
+
+    @property
+    def seeds_path(self):
+        return Path(self.cfg["paths"]["avoid_seeds"] or PACKAGE_DIR / "data" / "avoid_seeds.csv")
+
+    @property
+    def prompts_dir(self):
+        return Path(self.cfg["paths"]["prompts_dir"] or PACKAGE_DIR / "prompts")
+
+    @property
+    def questions(self):
+        if self._questions is None:
+            self._questions = load_questions([self.bank_path, self.p("questions_promoted.csv")])
+        return self._questions
+
+    def reload_questions(self):
+        self._questions = None
+
+    def prompt(self, name):
+        return read_text(self.prompts_dir / f"{name}.txt").rstrip("\n")
+
+    def active_repos(self):
+        return [r for r in self.cfg["repos"] if r["tier"] != "excluded"]

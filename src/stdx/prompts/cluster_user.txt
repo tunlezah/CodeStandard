@@ -1,0 +1,21 @@
+NOTES (lens: {{lens_name}}, kind: {{kind}})
+{{notes}}
+
+TASK
+Put every note into exactly one group. Notes belong together only if they describe the same habit.
+
+OUTPUT FORMAT
+C|<group id>|<statement>|<note ids>
+
+- <group id>: G1, G2, G3 and so on.
+- <statement>: one sentence, 20 words or fewer, starting with a verb, describing the habit. Use only what the notes say. No | character.
+- <note ids>: separated by commas.
+- Notes that match no other note go together in one last group with the statement MISC.
+- Every note id appears once and only once.
+
+EXAMPLE
+C|G1|Wraps network calls in a shared retry helper|n001,n002,n017
+C|G2|Prefixes log messages with the module name|n004,n009
+C|G3|MISC|n003,n011
+
+Now write the C lines. There are {{n_notes}} notes. Each must appear exactly once.

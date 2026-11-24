@@ -1,0 +1,1 @@
+Now write the lines. {{n_units}} units x {{n_questions}} questions = at least {{n_min}} A lines. Output A and N lines only.

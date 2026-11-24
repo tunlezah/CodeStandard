@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stdx"
+version = "0.1.0"
+description = "Extract one evidence-backed coding standard from several repositories."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+stdx = "stdx.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+stdx = ["data/*", "prompts/*.txt", "schemas/*.json"]

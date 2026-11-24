@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "obs/answers.jsonl and metrics/<repo>.answers.jsonl row",
+  "type": "object",
+  "required": [
+    "repo",
+    "tier",
+    "path",
+    "lang",
+    "role",
+    "qid",
+    "option",
+    "line",
+    "anchor",
+    "source",
+    "round"
+  ],
+  "properties": {
+    "repo": {
+      "type": "string"
+    },
+    "tier": {
+      "type": "string",
+      "enum": [
+        "production",
+        "research"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "lang": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "src",
+        "test",
+        "script",
+        "doc",
+        "outline"
+      ]
+    },
+    "qid": {
+      "type": "string"
+    },
+    "option": {
+      "type": "string"
+    },
+    "line": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "anchor": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "model",
+        "script",
+        "doc"
+      ]
+    },
+    "round": {
+      "type": "integer",
+      "enum": [
+        0,
+        1,
+        2
+      ]
+    }
+  }
+}

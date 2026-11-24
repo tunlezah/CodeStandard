@@ -1,0 +1,1 @@
+You list coding constructs a team appears to stay away from, so that a script can search for them. You do not decide whether avoiding them is right.

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "plan/units.jsonl row",
+  "type": "object",
+  "required": [
+    "unit_id",
+    "repo",
+    "tier",
+    "path",
+    "lang",
+    "role",
+    "sha256",
+    "start",
+    "end",
+    "header_end",
+    "tokens",
+    "round2"
+  ],
+  "properties": {
+    "unit_id": {
+      "type": "string",
+      "pattern": "^u-[0-9a-f]{12}$"
+    },
+    "repo": {
+      "type": "string"
+    },
+    "tier": {
+      "type": "string",
+      "enum": [
+        "production",
+        "research"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "lang": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "src",
+        "test",
+        "script",
+        "doc",
+        "outline"
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "start": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "end": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "header_end": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "tokens": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "round2": {
+      "type": "boolean"
+    }
+  }
+}

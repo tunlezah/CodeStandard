@@ -1,0 +1,36 @@
+UNITS
+{{units}}
+
+LENS: {{lens_name}}
+
+QUESTIONS
+{{questions}}
+
+OUTPUT FORMAT
+Answer line. Write at least one per unit per question:
+A|<unit>|<question id>|<option>|<line>|<anchor>
+
+- <option>: copied exactly from that question's list, or NA.
+- <line>: the number printed at the start of the line you point at.
+- <anchor>: a few characters copied exactly from that line. One name or keyword is enough.
+- An option ending in * means the thing is missing. For those, and for NA, write - for <line> and <anchor>.
+
+Note line. Optional, at most {{max_notes}} per unit:
+N|<unit>|<kind>|<line>|<what you saw>|<anchor>
+
+- <what you saw>: 25 words or fewer, no | character.
+- <kind> is one of:
+  practice = a habit within this lens that no question asked about
+  avoid    = a comment or rule in the unit that says not to do something
+  declared = a rule stated in a doc or config file (role=doc units only)
+  odd      = something that differs from the rest of the same unit
+- Describe. Do not praise or criticise. Write "wraps every network call in retry()" and not "good error handling".
+
+EXAMPLE
+A|U1|NAM-06|full_words|41|load_config
+A|U1|NAM-07|NA|-|-
+A|U2|NAM-06|heavily_abbreviated|12|cfg_mgr
+A|U2|NAM-08|not_marked*|-|-
+N|U2|odd|88|One camelCase function in a file that otherwise uses snake_case|readBlock
+
+{{closing}}

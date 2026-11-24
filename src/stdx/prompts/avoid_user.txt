@@ -1,0 +1,28 @@
+LANGUAGE: {{lang}}
+
+WHAT THIS TEAM DOES (from measured tallies)
+{{practices}}
+
+RULES AND WARNINGS FOUND IN THEIR DOCS AND COMMENTS
+{{declared}}
+
+ALREADY ON THE LIST (do not repeat)
+{{existing}}
+
+TASK
+List up to 15 constructs, functions, libraries or patterns that are common in {{lang}} code in general but that this team probably avoids. Judge only from the lists above. Each must be findable by a text search on one line of code.
+
+OUTPUT FORMAT
+One block per candidate, with a blank line between blocks:
+CANDIDATE: <what is avoided, 12 words or fewer>
+BASIS: <the line from the lists above that suggests it, copied>
+PATTERN: <a regular expression that matches one line of code using it>
+EXAMPLE: <one line of {{lang}} code that the pattern must match>
+
+EXAMPLE
+CANDIDATE: wildcard imports
+BASIS: Which import form is used?: absolute (consensus)
+PATTERN: ^\s*from\s+\S+\s+import\s+\*
+EXAMPLE: from os.path import *
+
+Write the blocks only. If nothing fits, write NONE.

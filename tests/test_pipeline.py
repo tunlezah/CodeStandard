@@ -1,0 +1,158 @@
+"""End-to-end runs over the demo repos with the mock model. No network, no third-party packages."""
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from stdx.cli import EXIT_CHECKPOINT, EXIT_WAITING, main
+from stdx.util import read_json, read_jsonl, read_text
+
+DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
+
+
+class PipelineTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="stdx-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        shutil.copytree(DEMO / "repos", self.tmp / "repos")
+        shutil.copy(DEMO / "stdx.toml", self.tmp / "stdx.toml")
+        self.config = str(self.tmp / "stdx.toml")
+        self.work = self.tmp / "work"
+
+    def run_cli(self, *args):
+        return main(["--config", self.config, *args])
+
+    def test_full_run_produces_a_checked_standard(self):
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertIn("This document describes; it does not prescribe.", standard)
+        # script-measured naming: alpha and beta use snake_case, gamma is the outlier
+        self.assertIn("#### NAM-01", standard)
+        self.assertIn("| NAM-01 | python | gamma | camelCase | 100% |", standard)
+        # a three-way split becomes an open decision, not a rule
+        self.assertIn("- **ERR-05** (python)", standard)
+        self.assertNotIn("#### ERR-05", standard)
+        # the seeded ban on eval is searched everywhere; the one production use is listed with its justification
+        self.assertIn("alpha/src/alpha/rules.py:18 (has a justifying comment)", standard)
+        self.assertIn("2 in research-tier code", standard)
+        # a model-proposed absence is only reported after a full search
+        self.assertIn("bare except clauses (python) | Not used (verified)", standard)
+        # a rule in a contributor doc that the code contradicts
+        self.assertIn("gamma/CONTRIBUTING.md:3", standard)
+        tallies = read_json(self.work / "tallies" / "tallies.json")
+        nam01 = tallies["languages"]["python"]["NAM-01"]
+        self.assertEqual((nam01["standing"], nam01["winner"], nam01["sources"]), ("majority", "snake_case", ["script"]))
+        self.assertEqual(self.run_cli("check"), 0)
+        manifest = read_json(self.work / "out" / "manifest.json")
+        self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
+
+    def test_resume_repeats_no_model_call_and_gives_the_same_result(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        raw = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}
+        first = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertEqual(self.run_cli("resume", "--no-checkpoints"), 0)
+        self.assertEqual(raw, {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")})
+        self.assertEqual(first, read_text(self.work / "out" / "CODING_STANDARD.md"))
+
+    def test_run_stops_at_checkpoints_until_approved(self):
+        self.assertEqual(self.run_cli("run-all"), EXIT_CHECKPOINT)
+        self.assertTrue((self.work / "checkpoints" / "A_review.md").exists())
+        self.assertFalse((self.work / "obs").exists())
+        self.run_cli("approve", "A")
+        self.assertEqual(self.run_cli("resume"), EXIT_CHECKPOINT)
+        self.assertTrue((self.work / "checkpoints" / "B_review.md").exists())
+        self.assertFalse((self.work / "draft").exists())
+        self.run_cli("approve", "B")
+        self.assertEqual(self.run_cli("resume"), 0)
+
+    def test_checkpoint_decisions_change_the_standard(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        (self.work / "checkpoints" / "decisions.toml").write_text(
+            '[rules."python:ERR-05"]\nwinner = "logging_framework"\nwhy = "Agreed at the March review."\n'
+            '[rules."python:NAM-01"]\ndrop = true\n'
+            '[avoid."A-001"]\nconfirmed = true\n'
+            '[declared."gamma:NAM-01"]\nresolution = "keep rule and fix code"\n'
+        )
+        self.run_cli("run-all", "--no-checkpoints", "--from-stage", "draft")
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertIn("#### ERR-05", standard)
+        self.assertIn("Decided by the team at Checkpoint B", standard)
+        self.assertIn("Agreed at the March review.", standard)
+        self.assertNotIn("#### NAM-01", standard)
+        self.assertIn("Not used (verified), confirmed", standard)
+        self.assertIn("keep rule and fix code", standard)
+
+    def test_files_mode_writes_prompts_and_waits(self):
+        config = read_text(self.config).replace('mode = "mock"', 'mode = "files"')
+        Path(self.config).write_text(config)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), EXIT_WAITING)
+        prompts = [p for p in (self.work / "calls" / "in").glob("c-*.txt") if "wrapper" not in p.name]
+        self.assertEqual(len(prompts), len(read_jsonl(self.work / "plan" / "calls.jsonl")))
+        self.assertIn("OUTPUT FORMAT", read_text(prompts[0]))
+
+    def test_dry_run_sends_nothing(self):
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run"), 0)
+        self.assertFalse((self.work / "plan" / "calls.jsonl").exists())
+
+    def test_limit_caps_the_calls_sent(self):
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        self.run_cli("observe-r1", "--limit", "5")
+        self.assertEqual(len(list((self.work / "obs" / "raw").glob("*.txt"))), 5)
+
+    def test_incomplete_answers_are_retried_with_fewer_units(self):
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        calls = read_jsonl(self.work / "plan" / "calls.jsonl")
+        victim = next(c for c in calls if len(c["units"]) > 1)
+        raw = self.work / "obs" / "raw" / f"{victim['call_id']}.txt"
+        raw.parent.mkdir(parents=True)
+        raw.write_text("I could not read these files.\n")  # a useless answer from the first attempt
+        self.run_cli("observe-r1")
+        after = read_jsonl(self.work / "plan" / "calls.jsonl")
+        children = [c for c in after if c["parent"] == victim["call_id"]]
+        self.assertEqual(len(children), 2)
+        self.assertEqual(sorted(u for c in children for u in c["units"]), sorted(victim["units"]))
+        covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
+        self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
+        self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed")
+class GitTest(unittest.TestCase):
+    def test_pinned_commit_is_verified_and_recorded(self):
+        tmp = Path(tempfile.mkdtemp(prefix="stdx-git-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        repo = tmp / "repo"
+        shutil.copytree(DEMO / "repos" / "alpha", repo)
+
+        def git(*args):
+            env = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            return subprocess.run(
+                ["git", "-C", str(repo), *env, *args], check=True, capture_output=True, text=True
+            ).stdout
+
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        head = git("rev-parse", "HEAD").strip()
+        config = tmp / "stdx.toml"
+        template = (
+            'min_files_per_language = 3\n[[repos]]\nname = "alpha"\npath = "repo"\ncommit = "{commit}"\n'
+            '[model]\nmode = "mock"\n'
+        )
+        config.write_text(template.format(commit=head))
+        self.assertEqual(main(["--config", str(config), "inventory"]), 0)
+        inventory = read_json(tmp / "stdx-work" / "inventory" / "alpha.json")
+        self.assertEqual((inventory["commit"], inventory["dirty"]), (head, False))
+        self.assertTrue(all(f["last_change"] for f in inventory["files"]))
+        config.write_text(template.format(commit="0" * 40))
+        with self.assertRaises(SystemExit) as stop:
+            main(["--config", str(config), "inventory"])
+        self.assertIn("pins", str(stop.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "plan/calls.jsonl row",
+  "type": "object",
+  "required": [
+    "call_id",
+    "stage",
+    "round",
+    "lens",
+    "repo",
+    "lang",
+    "role",
+    "units",
+    "qids",
+    "parent"
+  ],
+  "properties": {
+    "call_id": {
+      "type": "string",
+      "pattern": "^c-[0-9a-f]{12}$"
+    },
+    "stage": {
+      "type": "string",
+      "enum": [
+        "observe"
+      ]
+    },
+    "round": {
+      "type": "integer",
+      "enum": [
+        1,
+        2
+      ]
+    },
+    "lens": {
+      "type": "string",
+      "enum": [
+        "NAM",
+        "DOC",
+        "STR",
+        "ERR",
+        "TYP",
+        "DEP",
+        "TST",
+        "SEC",
+        "ARC",
+        "ALL"
+      ]
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "src",
+        "test",
+        "doc",
+        "outline"
+      ]
+    },
+    "units": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "qids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "parent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

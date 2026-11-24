@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "obs/notes.jsonl row",
+  "type": "object",
+  "required": [
+    "note_id",
+    "repo",
+    "path",
+    "lens",
+    "kind",
+    "line",
+    "text",
+    "anchor"
+  ],
+  "properties": {
+    "note_id": {
+      "type": "string",
+      "pattern": "^n[0-9]{4,}$"
+    },
+    "lens": {
+      "type": "string",
+      "enum": [
+        "NAM",
+        "DOC",
+        "STR",
+        "ERR",
+        "TYP",
+        "DEP",
+        "TST",
+        "SEC",
+        "ARC",
+        "ALL"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "practice",
+        "avoid",
+        "declared",
+        "odd"
+      ]
+    },
+    "line": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "text": {
+      "type": "string"
+    },
+    "anchor": {
+      "type": "string"
+    }
+  }
+}

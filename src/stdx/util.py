@@ -1,0 +1,153 @@
+"""Small shared helpers. Standard library only."""
+
+import functools
+import hashlib
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+VERBOSE = False
+
+
+def log(msg, verbose=False):
+    """Print to stderr. Messages marked verbose only show with --verbose."""
+    if verbose and not VERBOSE:
+        return
+    print(msg, file=sys.stderr)
+
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path):
+    path = Path(path)
+    return sha256_bytes(path.read_bytes()) if path.exists() else ""
+
+
+def short_hash(*parts):
+    """Stable 12-character id from any printable parts."""
+    joined = "\x1f".join(str(p) for p in parts)
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:12]
+
+
+def est_tokens(text):
+    """Conservative token estimate for code: one token per three characters."""
+    return len(text) // 3 + 1
+
+
+def read_text(path):
+    return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def read_json(path):
+    return json.loads(read_text(path))
+
+
+def write_json(path, obj):
+    write_text(path, json.dumps(obj, indent=1, sort_keys=True) + "\n")
+
+
+def read_jsonl(path):
+    path = Path(path)
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in read_text(path).splitlines() if line.strip()]
+
+
+def write_jsonl(path, rows):
+    write_text(path, "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+
+
+def percentile(values, p):
+    """Nearest-rank percentile of a list of numbers; 0 for an empty list."""
+    if not values:
+        return 0
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(round(p / 100 * (len(ordered) - 1))))]
+
+
+@functools.lru_cache(maxsize=None)
+def _glob_re(pattern):
+    i, out = 0, []
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif pattern[i] == "?":
+            out.append("[^/]")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def glob_match(path, pattern):
+    """Match a posix path against a glob where ** crosses directories and * does not."""
+    return _glob_re(pattern).match(path) is not None
+
+
+def any_glob(path, patterns):
+    return any(glob_match(path, p) for p in patterns)
+
+
+def name_case(name):
+    """Classify an identifier: snake_case, camelCase, PascalCase, UPPER_SNAKE, neutral or other.
+
+    'neutral' is a single lowercase word, which fits both snake_case and camelCase
+    and therefore says nothing about which the author prefers.
+    """
+    n = name.strip("_")
+    if not n or not re.fullmatch(r"[A-Za-z0-9_]+", n):
+        return "other"
+    if n.isupper() and len(n) > 1:
+        return "UPPER_SNAKE"
+    if "_" in n:
+        return "snake_case" if n.islower() else "other"
+    if n.islower():
+        return "neutral"
+    return "PascalCase" if n[0].isupper() else "camelCase"
+
+
+def window_chunks(lines, max_tokens, first=1):
+    """Split lines into (start, end) line ranges of about max_tokens, cutting at blank lines when possible."""
+    spans, start, acc = [], first, 0
+    for offset, line in enumerate(lines):
+        acc += est_tokens(line)
+        number = first + offset
+        at_soft_limit = acc >= max_tokens * 0.8 and not line.strip()
+        if at_soft_limit or acc >= max_tokens:
+            spans.append((start, number))
+            start, acc = number + 1, 0
+    if start <= first + len(lines) - 1:
+        spans.append((start, first + len(lines) - 1))
+    return spans
+
+
+def fill(template, **values):
+    """Replace {{name}} placeholders in one pass, so inserted code is never rescanned."""
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: str(values.get(m.group(1), m.group(0))), template)
+
+
+def md_cell(text):
+    """Make text safe for a Markdown table cell."""
+    return str(text).replace("|", "\\|").replace("\n", " ")

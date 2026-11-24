@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "one question in tallies.json",
+  "type": "object",
+  "required": [
+    "question",
+    "lens",
+    "standing",
+    "winner",
+    "per_repo",
+    "files_with_evidence",
+    "sources"
+  ],
+  "properties": {
+    "standing": {
+      "type": "string",
+      "enum": [
+        "consensus",
+        "majority",
+        "split",
+        "insufficient"
+      ]
+    },
+    "winner": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "per_repo": {
+      "type": "object"
+    },
+    "files_with_evidence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "stability": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "model",
+          "script"
+        ]
+      }
+    }
+  }
+}

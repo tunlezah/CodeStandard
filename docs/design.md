@@ -1,0 +1,111 @@
+# Design
+
+`stdx` turns several repositories into one evidence-backed `CODING_STANDARD.md`. Scripts do the
+measuring and counting. A small model only answers closed questions about a few files at a time.
+
+This file is the design of record for the project. Where it differs from earlier design notes, this
+file and the code are right.
+
+## Pipeline
+
+| # | Stage | Run by | What it does | Writes |
+| --- | --- | --- | --- | --- |
+| 0 | configure | Person | Records the decisions in `docs/decisions.md`. | `stdx.toml` |
+| 1 | `inventory` | Script | Lists each repo's files at its pinned commit. Classifies language and role. Marks vendored, generated, minified, binary, large and stale files as excluded. Finds linter, formatter and CI files. | `inventory/` |
+| 2 | `measure` | Script | Counts what needs no judgement: indentation, line length, function length, naming case, doc and type coverage, test layout, version pinning. Builds one outline per repo, with the Python import graph and its cycles. | `metrics/`, `plan/outline/` |
+| 3 | `plan` | Script | Draws a seeded, stratified sample. Cuts large files at top-level definitions. Packs units into batches and writes one call per batch and lens. | `plan/`, `checkpoints/A_review.md` |
+| A | checkpoint | Person | Checks scope, sample and cost. | `checkpoints/A.approved` |
+| 4 | `observe-r1` | Model | Answers one lens's questions per unit and adds notes. | `obs/raw/` |
+| 5 | (validate) | Script | Parses lines, checks options and anchors, checks completeness, retries incomplete calls once with half the units. Runs inside observe; `validate` reruns it alone. | `obs/` |
+| 6 | `cluster` | Model | Groups each lens's notes into named practices. | `clusters/` |
+| 7 | `promote` | Script | Turns groups seen widely enough into yes/no questions and plans round 2. | `questions_promoted.csv` |
+| 8 | `observe-r2` | Model | Same prompt as stage 4, promoted questions only, over half the sample. | `obs/` |
+| 9 | `tally` | Script | Counts options per question per repo. Assigns a standing. Lists deviations and declared rules the code breaks. | `tallies/`, `out/deviations.csv` |
+| 10 | `avoid` | Model, then script | Collects avoid candidates, self-tests each search pattern, searches every in-scope file. | `avoid/`, `checkpoints/B_review.md` |
+| B | checkpoint | Person | Settles splits, confirms absences, drops unwanted rules. | `checkpoints/decisions.toml`, `B.approved` |
+| 11 | `draft` | Model | Writes a title, one rule sentence and a short detail per rule. | `draft/rules.jsonl` |
+| 12 | `render` | Script | Builds the standard, the run report and the manifest from data. | `out/` |
+| C | checkpoint | Person | Reads the draft, adds rationale, signs off. | `checkpoints/C.approved` |
+
+The model is called in five stages. Each is followed by a script check.
+
+## Rules the design follows
+
+1. **The script decides, the model answers.** The model never plans, picks files or chooses a next step.
+2. **One narrow job per call.** One lens, at most 12 questions, at most 6 files.
+3. **Closed questions first.** Answers come from a fixed option list so a script can tally them.
+4. **Scripts count; models never do.** Every number in the standard comes from `tally.py` or `measure.py`.
+5. **No line, no answer.** Each answer cites a line and an anchor copied from it. `parse.py` checks the anchor is there.
+6. **NA is a good answer.** It is the main guard against guessing.
+7. **Stay far below the window.** The default is 30k tokens of code per call.
+8. **One finding per line.** A malformed line costs one finding, not the whole call.
+9. **Stable prefix, question last.** System prompt and code come first, so a prefix cache can reuse them across lenses.
+10. **Observe, then judge.** Reading calls describe. Nothing is ranked until the tallies exist.
+11. **The model writes words; the script writes facts.** The model supplies only titles and rule sentences.
+12. **Everything is resumable.** Raw model output is kept. Call ids are hashes of their inputs. Later stages are pure functions of earlier files.
+
+## Standing
+
+Assigned per question and language in `tally.py`. One repo, one vote.
+
+- A repo **follows** an option when at least 70% of its files with evidence use it. A file showing two options gives each half a vote.
+- **Consensus**: at least 80% of repos follow the same option.
+- **Majority**: more than half do. The rest are repo-level deviations.
+- **Split**: otherwise. It is an open decision, not a rule, until Checkpoint B settles it.
+- **Insufficient**: fewer than 10 files gave evidence.
+- **Decided**: a split settled by a person in `checkpoints/decisions.toml`.
+
+Each rule also carries three warnings when they apply: seen in only one repository; unstable under
+resampling (the result holds in under 90% of 100 bootstrap resamples of the files); and sensitive to
+weighting (pooling all files gives a different answer from one vote per repo).
+
+All thresholds are configuration and are printed at the top of the standard. They are starting points,
+not statistics.
+
+Research-tier repos never vote. Their answers are reported next to the team rule where they differ,
+and avoid-pattern hits in them are counted separately.
+
+## What the script measures today
+
+| Question | Languages | How |
+| --- | --- | --- |
+| NAM-05 file-name case, TST-01 test location | all | from paths |
+| NAM-01 to NAM-04 naming case | Python | `ast` |
+| DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
+| DEP-05 version pinning | Python | `requirements*.txt` at the repo root |
+| Indent, line length, comment share, file length | all | line scan |
+| Function length, import graph and cycles | Python | `ast` |
+
+A question marked `source=script` in the bank goes to the model for any language without a measurer.
+Adding a measurer for another language is the highest-value extension; see `docs/backlog.md`.
+
+## Finding what the team avoids
+
+An absence is reported only after a script has searched every in-scope file. Candidates come from four
+places: your seed list, rules stated in docs and comments, model proposals, and options that almost
+never win a settled question. A model-proposed pattern must compile, must match its own example line
+and must not match an empty line. For Python, comments and string contents are masked before matching.
+For other languages only whole-line comments are skipped.
+
+Labels: `Prohibited (declared)`, `Not used (verified)`, `Rare (exceptions listed)`,
+`Rarely used (sampled)`. Absence is not intent, so nothing is called an agreed prohibition until a
+person confirms it at Checkpoint B.
+
+## Model modes
+
+- `http`: the script calls `POST {endpoint}/chat/completions` on any OpenAI-compatible endpoint.
+- `files`: the script writes each prompt to `calls/in/<id>.txt` with a one-line wrapper prompt beside it.
+  An agent CLI answers into `calls/out/<id>.txt`. Run the stage again to pick the answers up.
+- `mock`: a deterministic stand-in for tests and the demo.
+
+## Known failure modes
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| Few NA answers and many anchor rejects | The model reports the language's usual convention, not the file's. | Lower `max_questions`. Add a second NA line to the prompt example. |
+| Later units get fewer answers | Attention fades across a long input. | Lower `max_units`. The retry already halves the batch. |
+| Formatter output reported as a team choice | A tool enforces the style. | Read section 4 of the standard; mapping linter rules to questions is on the backlog. |
+| Vendored or generated code in results | Exclusion globs are incomplete. | Fix at Checkpoint A. |
+| A "Not used" item is wrong | The pattern is too narrow. | Prefer seed patterns written by people. Confirm at Checkpoint B. |
+| Near-duplicate rules | A promoted question overlaps a core one, or two lenses noted the same habit. | Drop one at Checkpoint B. |
+| Rule text reads as generic advice | The drafting model ignored the item's code. | The draft gate rejects it and falls back to plain script text, marked in the standard. |

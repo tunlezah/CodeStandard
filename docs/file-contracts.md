@@ -1,0 +1,102 @@
+# File contracts
+
+All state lives in the working directory. Each stage reads files written by earlier stages and writes
+its own. JSON Schemas for these files are in `src/stdx/schemas/`; `stdx check` validates them and
+cross-checks the ids between files.
+
+```text
+<workdir>/
+  inventory/<repo>.json          every candidate file: path, lang, role, lines, tokens, sha256, status, areas
+  metrics/<repo>.json            measured formatting facts and the Python import graph
+  metrics/<repo>.answers.jsonl   script answers, same row shape as obs/answers.jsonl
+  plan/outline/<repo>.txt        the outline unit: directories, import graph, symbols, imports
+  plan/units.jsonl               one row per unit (a file, or a chunk of a large file)
+  plan/calls.jsonl               one row per model call: id, round, lens, unit ids, question ids, parent
+  obs/raw/<call_id>.txt          model output exactly as returned; never edited
+  obs/answers.jsonl              accepted A lines
+  obs/notes.jsonl                accepted N lines, numbered n0001...
+  obs/rejects.jsonl              refused lines with the reason
+  obs/calls_done.jsonl           per call: lines accepted, rejected, and unit/question pairs still missing
+  clusters/raw/                  raw clustering answers
+  clusters/clusters.jsonl        notes grouped into practices
+  questions_promoted.csv         round-2 questions written by `promote`
+  tallies/tallies.json           per language and question: counts, standing, stability, evidence, deviations
+  avoid/raw/                     raw avoid proposals
+  avoid/candidates.jsonl         every candidate with its pattern self-test result
+  avoid/verified.jsonl           searched candidates with hit counts, label and exceptions
+  draft/raw/                     raw drafting answers
+  draft/rules.jsonl              model-written title, rule and detail per rule
+  checkpoints/A_review.md        generated sheet for Checkpoint A
+  checkpoints/B_review.md        generated sheet for Checkpoint B
+  checkpoints/decisions.toml     written by a person at Checkpoint B
+  checkpoints/<A|B|C>.approved   written by `stdx approve`
+  calls/in, calls/out            prompt and answer files in `files` mode
+  out/CODING_STANDARD.md
+  out/deviations.csv             rule, lang, level (repo or file), repo, path, line, observed, team_practice
+  out/run_report.md
+  out/manifest.json              versions, hashes, thresholds, repos and commits for reproducibility
+  out/audit_sample.csv           written by `stdx audit-sample`
+```
+
+## Line formats the model writes
+
+The anchor is always the last field, because code often contains the `|` character.
+
+```text
+A|<unit>|<question id>|<option or NA>|<line>|<anchor>     answer
+N|<unit>|<kind>|<line>|<text>|<anchor>                    note; kind = practice, avoid, declared, odd
+C|<group id>|<statement>|<note ids>                       cluster of notes
+R|<item id>|<title>|<rule>|<detail>                       rule text
+```
+
+Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTERN`, `EXAMPLE`.
+
+`parse.py` is the only place these are read. Its checks:
+
+| Check | Effect |
+| --- | --- |
+| Wrong field count, unknown unit, unknown question, unknown option | Line rejected. |
+| Anchor not on the cited line | One line either side is accepted and corrected; otherwise rejected. |
+| Option marked `*` in the bank, or NA | No line or anchor needed. |
+| Note contains a judgement word (good, clean, messy...) | Note rejected. |
+| More than `max_notes_per_unit` notes | Extra notes rejected. |
+| Unit and question with no accepted answer | Listed as missing; the call is retried once with half the units. |
+| Cluster line names an unknown or repeated note | That id is ignored; leftover notes go to MISC. |
+| Avoid pattern fails to compile, matches an empty line, or misses its own example | Candidate kept in `candidates.jsonl` with the problem, never searched. |
+| Rule text has a percentage or standalone number, a detail that names nothing from the item's code, or an opening that does not match its standing | Line rejected; one retry; then script fallback text, marked in the standard. |
+
+## questions.csv
+
+Columns: `id, lens, applies_to, source, lang, question, options`.
+
+- `applies_to`: `src`, `test`, `any` or `outline`.
+- `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked.
+- `lang`: empty for every language, or one language name for a language-pack question.
+- `options`: separated by `;`. A trailing `*` marks an option that means "not there".
+- There is no "mixed" option. When a unit shows two styles the model writes two lines.
+
+## avoid_seeds.csv
+
+Columns: `id, lang, what, pattern, example, severity, allowed_in, scope, note`.
+
+- `allowed_in`: globs separated by `;` where hits are permitted and counted apart.
+- `scope`: `code` masks comments and strings first (Python) or skips whole-line comments (others); `raw` searches the line as written.
+
+## checkpoints/decisions.toml
+
+```toml
+[rules."python:ERR-05"]            # settle a split, or override a winner
+winner = "logging_framework"
+why = "Agreed at the design review."
+
+[rules."python:NAM-09"]            # remove a rule from the standard
+drop = true
+
+[avoid."A-001"]                    # confirm an observed absence as intended, or drop it
+confirmed = true
+
+[declared."repo-a:NAM-01"]         # record what to do about a declared rule the code breaks
+resolution = "keep rule and fix code"
+```
+
+`checkpoints/B_review.md` lists every key that needs a decision.

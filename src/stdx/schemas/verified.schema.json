@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "avoid/verified.jsonl row",
+  "type": "object",
+  "required": [
+    "id",
+    "source",
+    "lang",
+    "what",
+    "label",
+    "files_searched",
+    "production_hits",
+    "exceptions"
+  ],
+  "properties": {
+    "source": {
+      "type": "string",
+      "enum": [
+        "seed",
+        "model",
+        "declared",
+        "losing"
+      ]
+    },
+    "label": {
+      "type": "string",
+      "enum": [
+        "Prohibited (declared)",
+        "Not used (verified)",
+        "Rare (exceptions listed)",
+        "Rarely used (sampled)",
+        "Dropped"
+      ]
+    },
+    "files_searched": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "production_hits": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "exceptions": {
+      "type": "array"
+    }
+  }
+}

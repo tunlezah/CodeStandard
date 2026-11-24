@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tallies/tallies.json",
+  "type": "object",
+  "required": [
+    "generated",
+    "thresholds",
+    "production_repos",
+    "languages",
+    "declared_conflicts"
+  ],
+  "properties": {
+    "thresholds": {
+      "type": "object"
+    },
+    "production_repos": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "languages": {
+      "type": "object"
+    },
+    "declared_conflicts": {
+      "type": "array"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "out/manifest.json",
+  "type": "object",
+  "required": [
+    "tool_version",
+    "generated",
+    "questions_sha256",
+    "prompts_hash",
+    "model",
+    "seed",
+    "thresholds",
+    "repos"
+  ],
+  "properties": {
+    "questions_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "tier",
+          "commit",
+          "dirty",
+          "files_in_scope",
+          "files_sha256"
+        ]
+      }
+    }
+  }
+}

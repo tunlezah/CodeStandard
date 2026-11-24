@@ -1,0 +1,22 @@
+AREA: {{lens_name}}
+LANGUAGE: {{scope}}
+
+ITEMS
+{{items}}
+
+TASK
+Write one R line for each item.
+
+OUTPUT FORMAT
+R|<item id>|<title>|<rule>|<detail>
+
+- <title>: 6 words or fewer.
+- <rule>: one sentence, 30 words or fewer, stating the team practice. Start it the way that item's "Start the rule with" line says.
+- <detail>: one or two sentences, 50 words or fewer, saying how it looks in the code shown. Refer only to the code and notes in that item.
+- No numbers, no percentages, no reasons why. The script adds counts and examples.
+- No | character inside a field.
+
+EXAMPLE
+R|NAM-06|Spell names out in full|We write identifiers as full words, not abbreviations.|Functions and variables read as short phrases, such as load_config and retry_count.
+
+Write {{n_items}} R lines, one per item. R lines only.

@@ -1,0 +1,1 @@
+Read the file {{call_input_path}}. It contains one complete task. Write your answer lines, and nothing else, to {{call_output_path}}. Do not open any other file. Do not run commands. Then stop.

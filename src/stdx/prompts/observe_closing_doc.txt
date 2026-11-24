@@ -1,0 +1,1 @@
+These units are documents. Answer a question only if the document states a rule about it; otherwise NA. Add N lines, kind declared or avoid, for rules no question covers. Output A and N lines only.

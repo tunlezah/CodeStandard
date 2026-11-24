@@ -1,0 +1,34 @@
+# Demo run: three small production repos and one research repo, answered by the built-in mock.
+# Run from the project root:   bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
+team = "Demo Team"
+purpose = "descriptive"
+workdir = "work"
+min_files_per_language = 3
+recency_months = 0
+
+[[repos]]
+name = "alpha"
+path = "repos/alpha"
+tier = "production"
+
+[[repos]]
+name = "beta"
+path = "repos/beta"
+tier = "production"
+
+[[repos]]
+name = "gamma"
+path = "repos/gamma"
+tier = "production"
+
+[[repos]]
+name = "poc"
+path = "repos/poc"
+tier = "research"
+
+[thresholds]
+min_evidence_units = 3
+promote_min_files = 3
+
+[model]
+mode = "mock"

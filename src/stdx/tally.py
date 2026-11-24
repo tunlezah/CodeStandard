@@ -1,0 +1,284 @@
+"""Stage 9. Tally: count answers per question per repo, assign a standing, list deviations.
+
+All arithmetic in the final standard comes from this module. No model is involved.
+"""
+
+import csv
+import random
+import tomllib
+from collections import Counter, defaultdict
+
+from .prompts import file_lines
+from .util import log, now_iso, read_json, read_jsonl, read_text, write_json
+
+RULE_STANDINGS = ("consensus", "majority", "decided")
+
+
+def load_answers(ctx):
+    rows = read_jsonl(ctx.p("obs/answers.jsonl"))
+    for repo in ctx.active_repos():
+        rows += read_jsonl(ctx.p(f"metrics/{repo['name']}.answers.jsonl"))
+    return rows
+
+
+def file_view(answers, absent):
+    """{repo: {path: {option: answer}}} for one question.
+
+    A 'not there' option is dropped for a file that also shows a positive option, because
+    one chunk lacking a thing does not outweigh another chunk of the same file having it.
+    """
+    view = defaultdict(dict)
+    for a in answers:
+        view[a["repo"]].setdefault(a["path"], {}).setdefault(a["option"], a)
+    for files in view.values():
+        for path, options in files.items():
+            positive = [o for o in options if o not in absent]
+            if positive and len(positive) < len(options):
+                files[path] = {o: options[o] for o in positive}
+    return view
+
+
+def summarise(option_lists, follows):
+    """Summarise files. Each file is a list of options; a file showing k options gives each 1/k."""
+    weights = Counter()
+    for options in option_lists:
+        for option in options:
+            weights[option] += 1 / len(options)
+    top, score = max(weights.items(), key=lambda kv: (kv[1], kv[0]))
+    share = score / len(option_lists)
+    return {
+        "files": len(option_lists),
+        "options": {o: round(w, 2) for o, w in sorted(weights.items())},
+        "top": top,
+        "share": round(share, 3),
+        "dominant": top if share >= follows else None,
+    }
+
+
+def team_standing(repo_lists, th, min_units, min_repos=1):
+    """Standing for one question. repo_lists maps repo -> list of per-file option lists.
+
+    Returns (standing, winner, per_repo). One repo, one vote.
+    """
+    per_repo = {repo: summarise(lists, th["repo_follows"]) for repo, lists in repo_lists.items() if lists}
+    if sum(r["files"] for r in per_repo.values()) < min_units or len(per_repo) < min_repos:
+        return "insufficient", None, per_repo
+    follow = Counter(r["dominant"] for r in per_repo.values() if r["dominant"])
+    if not follow:
+        return "split", None, per_repo
+    winner, count = max(follow.items(), key=lambda kv: (kv[1], kv[0]))
+    share = count / len(per_repo)
+    if share >= th["consensus_repos"]:
+        return "consensus", winner, per_repo
+    if share > th["majority_repos"]:
+        return "majority", winner, per_repo
+    return "split", None, per_repo
+
+
+def stability(repo_lists, th, min_units, min_repos, base, seed, rounds=100):
+    """Share of bootstrap resamples (files redrawn within each repo) that give the same result."""
+    rng = random.Random(seed)
+    same = 0
+    for _ in range(rounds):
+        redrawn = {repo: [rng.choice(lists) for _ in lists] for repo, lists in repo_lists.items() if lists}
+        standing, winner, _ = team_standing(redrawn, th, min_units, min_repos)
+        same += (standing, winner) == base
+    return same / rounds
+
+
+def _evidence(ctx, view, winner, limit=3):
+    out = []
+    for repo in sorted(view):
+        for path in sorted(view[repo]):
+            answer = view[repo][path].get(winner)
+            if answer and answer["line"] > 0:
+                lines = file_lines(ctx, repo, path)
+                text = lines[answer["line"] - 1] if answer["line"] <= len(lines) else ""
+                out.append({"repo": repo, "path": path, "line": answer["line"], "text": text.rstrip()[:200]})
+                break
+        if len(out) == limit:
+            break
+    return out
+
+
+def run_tally(ctx):
+    th = ctx.cfg["thresholds"]
+    questions = {q["id"]: q for q in ctx.questions}
+    production = [r["name"] for r in ctx.cfg["repos"] if r["tier"] == "production"]
+    observed, declared, research = defaultdict(list), defaultdict(list), defaultdict(list)
+    for a in load_answers(ctx):
+        if a["option"] == "NA" or a["qid"] not in questions:
+            continue
+        if a["source"] == "doc":
+            declared[a["qid"]].append(a)
+        elif a["tier"] == "research":
+            research[(a["lang"], a["qid"])].append(a)
+        else:
+            observed[(a["lang"], a["qid"])].append(a)
+
+    languages, deviations, conflicts = {}, [], {}
+    for lang, qid in sorted(observed):
+        q = questions[qid]
+        view = file_view(observed[(lang, qid)], q["absent"])
+        repo_lists = {repo: [sorted(options) for options in files.values()] for repo, files in view.items()}
+        outline = q["applies_to"] == "outline"
+        min_units = 1 if outline else th["min_evidence_units"]
+        min_repos = min(2, len(production)) if outline else 1
+        standing, winner, per_repo = team_standing(repo_lists, th, min_units, min_repos)
+        pooled = summarise([options for lists in repo_lists.values() for options in lists], th["repo_follows"])
+        entry = {
+            "question": q["question"],
+            "lens": q["lens"],
+            "standing": standing,
+            "winner": winner,
+            "per_repo": per_repo,
+            "repos_with_evidence": len(per_repo),
+            "files_with_evidence": pooled["files"],
+            "pooled_top": pooled["top"],
+            "pooled_share": pooled["share"],
+            "sources": sorted({a["source"] for a in observed[(lang, qid)]}),
+            "repos_following": 0,
+            "files_following": 0,
+            "file_deviations": 0,
+            "repo_deviations": [],
+            "weighting_sensitive": False,
+            "stability": None,
+            "evidence": [],
+        }
+        if winner:
+            entry["repos_following"] = sum(1 for r in per_repo.values() if r["dominant"] == winner)
+            entry["files_following"] = sum(1 for lists in repo_lists.values() for options in lists if winner in options)
+            entry["weighting_sensitive"] = pooled["top"] != winner or pooled["share"] < 0.5
+            entry["stability"] = stability(
+                repo_lists, th, min_units, min_repos, (standing, winner), f"{ctx.cfg['seed']}:{lang}:{qid}"
+            )
+            entry["evidence"] = _evidence(ctx, view, winner)
+            for repo, summary in sorted(per_repo.items()):
+                if summary["dominant"] != winner:
+                    does = summary["dominant"] or f"mixed, mostly {summary['top']}"
+                    entry["repo_deviations"].append({"repo": repo, "does": does, "share": summary["share"]})
+                    deviations.append([qid, lang, "repo", repo, "", "", does, winner])
+                    continue
+                for path, options in sorted(view[repo].items()):
+                    if winner not in options:
+                        line = next(iter(options.values()))["line"]
+                        deviations.append(
+                            [qid, lang, "file", repo, path, line or "", "+".join(sorted(options)), winner]
+                        )
+                        entry["file_deviations"] += 1
+        for a in declared.get(qid, []):
+            summary = per_repo.get(a["repo"])
+            if summary and summary["dominant"] and summary["dominant"] != a["option"]:
+                key = f"{a['repo']}:{qid}"
+                conflicts.setdefault(
+                    key,
+                    {
+                        "key": key,
+                        "repo": a["repo"],
+                        "qid": qid,
+                        "question": q["question"],
+                        "declared": a["option"],
+                        "source": f"{a['path']}:{a['line']}",
+                        "observed": {},
+                    },
+                )["observed"][lang] = summary["dominant"]
+        if research.get((lang, qid)):
+            rview = file_view(research[(lang, qid)], q["absent"])
+            rsum = summarise([sorted(o) for files in rview.values() for o in files.values()], th["repo_follows"])
+            entry["research"] = {
+                "files": rsum["files"],
+                "top": rsum["top"],
+                "share": rsum["share"],
+                "differs": bool(winner and rsum["top"] != winner),
+            }
+        languages.setdefault(lang, {})[qid] = entry
+
+    write_json(
+        ctx.p("tallies/tallies.json"),
+        {
+            "generated": now_iso(),
+            "thresholds": th,
+            "production_repos": production,
+            "languages": languages,
+            "declared_conflicts": sorted(conflicts.values(), key=lambda c: c["key"]),
+        },
+    )
+    path = ctx.p("out/deviations.csv")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["rule", "lang", "level", "repo", "path", "line", "observed", "team_practice"])
+        writer.writerows(deviations)
+    counts = Counter(e["standing"] for entries in languages.values() for e in entries.values())
+    log("tally: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"; {len(deviations)} deviations")
+    return dict(counts)
+
+
+def load_decisions(ctx):
+    """Human decisions from Checkpoint B, kept in checkpoints/decisions.toml."""
+    path = ctx.p("checkpoints/decisions.toml")
+    data = tomllib.loads(read_text(path)) if path.exists() else {}
+    return {section: data.get(section, {}) for section in ("rules", "avoid", "declared")}
+
+
+def decided_tallies(ctx):
+    """Tallies with Checkpoint B decisions applied: dropped rules removed, settled splits marked 'decided'."""
+    tallies = read_json(ctx.p("tallies/tallies.json"))
+    decisions = load_decisions(ctx)["rules"]
+    for lang in list(tallies["languages"]):
+        for qid in list(tallies["languages"][lang]):
+            entry = tallies["languages"][lang][qid]
+            decision = decisions.get(f"{lang}:{qid}", {})
+            if decision.get("drop"):
+                del tallies["languages"][lang][qid]
+                continue
+            if decision.get("winner"):
+                entry["winner"], entry["standing"] = decision["winner"], "decided"
+            entry["why"] = decision.get("why", "")
+    return tallies
+
+
+def rule_items(ctx, tallies=None):
+    """The rules the standard states. A question whose languages agree becomes one shared rule."""
+    tallies = tallies or decided_tallies(ctx)
+    questions = {q["id"]: q for q in ctx.questions}
+    by_question = defaultdict(dict)
+    for lang, entries in tallies["languages"].items():
+        for qid, entry in entries.items():
+            by_question[qid][lang] = entry
+    items = []
+    for qid in sorted(by_question):
+        q = questions.get(qid)
+        if q is None:
+            continue
+        promoted = qid.startswith("X-")
+        langs = by_question[qid]
+        ruled = {lang: e for lang, e in sorted(langs.items()) if e["standing"] in RULE_STANDINGS}
+        if promoted:
+            ruled = {lang: e for lang, e in ruled.items() if e["winner"] == "yes"}
+        if not ruled:
+            continue
+        winners = {e["winner"] for e in ruled.values()}
+        split_elsewhere = any(e["standing"] == "split" for e in langs.values())
+        if list(ruled) == ["all"] or (len(ruled) > 1 and len(winners) == 1 and not split_elsewhere):
+            scopes = {"all": ruled}
+        else:
+            scopes = {lang: {lang: e} for lang, e in ruled.items()}
+        for scope, members in scopes.items():
+            standings = {e["standing"] for e in members.values()}
+            standing = next(s for s in ("majority", "decided", "consensus") if s in standings)
+            winner = next(iter(members.values()))["winner"]
+            items.append(
+                {
+                    "scope": scope,
+                    "qid": qid,
+                    "lens": q["lens"],
+                    "question": q["question"],
+                    "winner": winner,
+                    "standing": standing,
+                    "members": members,
+                    "practice": q["statement"] if promoted else winner,
+                    "why": "; ".join(sorted({e.get("why", "") for e in members.values()} - {""})),
+                }
+            )
+    return items

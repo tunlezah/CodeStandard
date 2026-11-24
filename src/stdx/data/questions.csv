@@ -1,0 +1,72 @@
+id,lens,applies_to,source,lang,question,options
+NAM-01,NAM,src,script,,Which case do function and method names use?,snake_case;camelCase;PascalCase;other
+NAM-02,NAM,src,script,,Which case do local variables use?,snake_case;camelCase;other
+NAM-03,NAM,src,script,,Which case do type and class names use?,PascalCase;snake_case;prefixed;other
+NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;other
+NAM-05,NAM,any,script,,Which case do file names use?,snake_case;kebab-case;PascalCase;camelCase;other
+NAM-06,NAM,src,model,,How much are identifiers abbreviated?,full_words;common_abbreviations_only;heavily_abbreviated
+NAM-07,NAM,src,model,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
+NAM-08,NAM,src,model,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
+NAM-09,NAM,src,model,,Do names carry units or types?,units_in_name;type_in_name;neither*
+NAM-10,NAM,test,model,,What pattern do test names follow?,test_thing_condition;should_sentence;describe_it;other
+DOC-01,DOC,src,script,,How many public functions have a doc comment?,all_or_nearly_all;some;none*
+DOC-02,DOC,src,model,,Which doc comment format is used?,google;numpy;sphinx_rest;javadoc_doxygen;plain_prose;other
+DOC-03,DOC,src,model,,Do doc comments describe each parameter and return value?,described;not_described
+DOC-04,DOC,any,model,,What does the file header contain?,purpose;licence_only;purpose_and_licence;no_header*
+DOC-05,DOC,src,model,,What do inline comments mostly explain?,why;what;no_inline_comments*
+DOC-06,DOC,src,model,,Are comments written as full sentences?,full_sentences;fragments
+DOC-07,DOC,any,model,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
+DOC-08,DOC,src,model,,Is commented-out code present?,present;absent*
+DOC-09,DOC,src,model,,Are banner comments used to split a file into sections?,used;not_used*
+DOC-10,DOC,src,model,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
+STR-01,STR,src,model,,What is the main organising unit?,free_functions;classes
+STR-02,STR,src,model,,How deep is inheritance?,one_level;two_or_more;none*
+STR-03,STR,src,model,,How do functions get their dependencies?,passed_in;created_inside;module_globals
+STR-04,STR,src,model,,How are many parameters handled?,long_parameter_lists;grouped_in_object;named_or_keyword_only
+STR-05,STR,src,model,,How is nesting kept down?,guard_clauses_early_return;nested_conditionals
+STR-06,STR,src,model,,How are literal values handled?,named_constants;inline_literals
+STR-07,STR,src,model,,How does a runnable file start?,main_function_guard;cli_framework;top_level_statements
+STR-08,STR,src,model,,In what order do things appear in a file?,public_first;callers_above_callees;callees_above_callers;no_clear_order
+STR-09,STR,src,model,,How are imports grouped?,grouped_stdlib_thirdparty_local;single_sorted_block;unsorted
+STR-10,STR,src,model,,Are blank lines used to separate steps inside functions?,used;not_used*
+ERR-01,ERR,src,model,,How are failures signalled?,exceptions;return_codes;result_types
+ERR-02,ERR,src,model,,How broad are catch blocks?,specific_types;catch_all
+ERR-03,ERR,src,model,,What happens to a caught error?,logged_and_reraised;wrapped_with_context;converted_to_return_value;swallowed
+ERR-04,ERR,src,model,,Are custom error types defined?,defined;not_defined*
+ERR-05,ERR,src,model,,How is logging done?,logging_framework;print_statements;custom_wrapper
+ERR-06,ERR,src,model,,How are log messages formed?,structured_fields;formatted_strings;string_concatenation
+ERR-07,ERR,src,model,,Where is input validated?,at_function_entry;deep_in_logic;not_validated*
+ERR-08,ERR,src,model,,Are assertions used in non-test code?,used;not_used*
+ERR-09,ERR,src,model,,"How are resources such as files and sockets released? (scoped = with, RAII, defer, using)",scoped_construct;explicit_finally;manual_unguarded
+TYP-01,TYP,src,script,,How much of the code has type annotations?,all_signatures;public_only;sporadic;none*
+TYP-02,TYP,src,model,,Is there mutable global state?,present;absent*
+TYP-03,TYP,src,model,,"How is structured data carried? (typed record = dataclass, struct, record)",typed_records;string_keyed_maps;tuples
+TYP-04,TYP,src,model,,How is a missing value represented?,optional_type;sentinel_value;exception
+TYP-05,TYP,src,model,,Is immutability marked with const or final or readonly or frozen?,marked;not_marked*
+TYP-06,TYP,src,model,,How are fixed sets of values represented?,enums;string_or_int_literals
+TYP-07,TYP,src,model,,How are collections transformed?,comprehensions_or_map_filter;explicit_loops
+TYP-08,TYP,src,model,,How are strings built?,interpolation;format_call;concatenation
+TYP-09,TYP,src,model,,How are file paths handled?,path_objects;string_operations
+TYP-10,TYP,src,model,,Which concurrency model is used?,async_await;threads;processes
+DEP-01,DEP,src,model,,Which import form is used?,absolute;relative;wildcard
+DEP-02,DEP,src,model,,Where does configuration come from?,environment;config_file;cli_arguments;hard_coded
+DEP-03,DEP,src,model,,How is a module's public interface marked?,explicit_export_list;everything_public*
+DEP-04,DEP,src,model,,How are external commands run?,library_api;argument_list;shell_string
+DEP-05,DEP,any,script,,How are dependency versions pinned?,exact;range;unpinned
+TST-01,TST,test,script,,Where do tests live?,separate_tree;beside_source;in_source_file
+TST-02,TST,test,model,,Is an arrange-act-assert structure visible?,visible;not_visible*
+TST-03,TST,test,model,,Where does test data come from?,fixtures_or_factories;inline_literals;external_files
+TST-04,TST,test,model,,How are dependencies replaced in tests?,mock_library;handwritten_fakes;real_dependencies
+TST-05,TST,test,model,,How many behaviours does one test check?,one;several
+TST-06,TST,test,model,,Are table-driven or parametrised tests used?,used;not_used*
+SEC-01,SEC,src,model,,Where do secrets and credentials come from?,environment_or_secret_store;literal_in_code
+SEC-02,SEC,src,model,,How is untrusted input checked?,schema_or_validator;manual_checks;unchecked
+SEC-03,SEC,src,model,,"Are dangerous primitives used (eval, shell strings, unsafe deserialisation, string-built SQL, unbounded copies)?",used_with_justification;used_without_justification;not_used*
+SEC-04,SEC,src,model,,How is cryptography done?,high_level_library;low_level_primitives;hand_rolled
+SEC-05,SEC,src,model,,Are lengths and bounds checked before buffer or index operations?,checked;not_checked
+SEC-06,SEC,any,model,,"Do lint or safety suppressions (noqa, nolint, unsafe, type: ignore) carry a reason?",with_reason;without_reason;no_suppressions*
+ARC-01,ARC,outline,model,,How is the top level of the repo organised?,by_layer;by_feature;flat
+ARC-02,ARC,outline,model,,Where do shared helpers live?,central_common_module;repeated_per_module;none*
+ARC-03,ARC,outline,model,,Where do configuration and constants live?,dedicated_module;scattered
+ARC-04,ARC,outline,model,,How are boundaries between modules expressed?,interfaces_or_protocols;concrete_types_only
+ARC-05,ARC,outline,model,,Do imports run in one direction between layers?,one_direction;circular_or_mixed

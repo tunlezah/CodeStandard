@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "draft/rules.jsonl row",
+  "type": "object",
+  "required": [
+    "scope",
+    "qid",
+    "title",
+    "rule",
+    "detail",
+    "auto"
+  ],
+  "properties": {
+    "scope": {
+      "type": "string"
+    },
+    "qid": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string"
+    },
+    "rule": {
+      "type": "string"
+    },
+    "detail": {
+      "type": "string"
+    },
+    "auto": {
+      "type": "boolean"
+    }
+  }
+}

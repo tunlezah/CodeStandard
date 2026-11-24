@@ -1,0 +1,6 @@
+id,lang,what,pattern,example,severity,allowed_in,scope,note
+S-001,python,eval or exec on dynamic input,\b(eval|exec)\s*\(,result = eval(expr),high,,code,Example seed. Replace with your own banned list.
+S-002,python,subprocess with shell=True,shell\s*=\s*True,"subprocess.run(cmd, shell=True)",high,,code,Example seed.
+S-003,python,pickle deserialisation,\bpickle\.loads?\s*\(,obj = pickle.loads(data),medium,**/tests/**,code,Example seed. allowed_in lists globs where hits are permitted.
+S-004,python,wildcard imports,^\s*from\s+\S+\s+import\s+\*,from os.path import *,low,,code,Example seed.
+S-005,c,unbounded string copies,\b(strcpy|strcat|sprintf|gets)\s*\(,"strcpy(dst, src);",high,,code,Example seed.

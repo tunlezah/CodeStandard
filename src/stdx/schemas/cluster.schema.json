@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "clusters/clusters.jsonl row",
+  "type": "object",
+  "required": [
+    "cluster_id",
+    "lens",
+    "kind",
+    "statement",
+    "note_ids",
+    "files",
+    "repos"
+  ],
+  "properties": {
+    "cluster_id": {
+      "type": "string"
+    },
+    "lens": {
+      "type": "string",
+      "enum": [
+        "NAM",
+        "DOC",
+        "STR",
+        "ERR",
+        "TYP",
+        "DEP",
+        "TST",
+        "SEC",
+        "ARC",
+        "ALL"
+      ]
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "practice",
+        "avoid"
+      ]
+    },
+    "statement": {
+      "type": "string"
+    },
+    "note_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "repos": {
+      "type": "integer",
+      "minimum": 0
+    }
+  }
+}

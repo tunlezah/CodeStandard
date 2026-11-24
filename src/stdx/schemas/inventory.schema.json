@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "inventory/<repo>.json",
+  "type": "object",
+  "required": [
+    "repo",
+    "path",
+    "tier",
+    "commit",
+    "dirty",
+    "files",
+    "tooling"
+  ],
+  "properties": {
+    "repo": {
+      "type": "string"
+    },
+    "tier": {
+      "type": "string",
+      "enum": [
+        "production",
+        "research"
+      ]
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(none|[0-9a-f]{40})$"
+    },
+    "dirty": {
+      "type": "boolean"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "lang",
+          "role",
+          "lines",
+          "tokens",
+          "sha256",
+          "status",
+          "areas"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "lang": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "src",
+              "test",
+              "script",
+              "doc",
+              "outline"
+            ]
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{64})?$"
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^(in|excluded:(glob|large|binary|generated|minified|stale))$"
+          },
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "tooling": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "tool",
+          "config",
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "configured",
+              "in_ci"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
