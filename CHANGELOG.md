@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Questions promoted from notes count the files they were asked about. The count looked at round 1 only, so it
+  was always 0 ("3 of 0 asked files") and `min_evidence_share` never applied to them: a practice seen in a
+  handful of files could be stated as a rule. A promoted practice now needs the same share of evidence as
+  any other question.
 - Architecture questions can reach a standing again. Each repo has one outline, but a repo needed three files
   before its vote counted, so every `ARC` question was `insufficient` whatever the answers were.
 - Standings are counted over the production repos that contain the language (at least `min_files_per_repo`

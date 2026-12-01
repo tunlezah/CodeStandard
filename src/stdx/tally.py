@@ -199,7 +199,7 @@ def run_tally(ctx):
         asked_files = set()
         units = {u["unit_id"]: u for u in read_jsonl(ctx.p("plan/units.jsonl"))}
         for call in read_jsonl(ctx.p("plan/calls.jsonl")):
-            if qid not in call["qids"] or call["round"] != 1:
+            if qid not in call["qids"]:
                 continue
             for unit_id in call["units"]:
                 unit = units.get(unit_id)

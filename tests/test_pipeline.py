@@ -54,6 +54,11 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("#### ARC-01", standard)
         nam01 = tallies["languages"]["python"]["NAM-01"]
         self.assertEqual((nam01["standing"], nam01["winner"], nam01["sources"]), ("majority", "snake_case", ["script"]))
+        # a question promoted from notes is asked in round 2, and the files it was asked about are counted
+        retry = tallies["languages"]["python"]["X-001"]
+        self.assertGreaterEqual(retry["files_asked"], retry["files_with_evidence"])
+        self.assertEqual(retry["evidence_share"], round(retry["files_with_evidence"] / retry["files_asked"], 3))
+        self.assertNotIn("of 0 asked files", standard)
         self.assertEqual(self.run_cli("check"), 0)
         manifest = read_json(self.work / "out" / "manifest.json")
         self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
