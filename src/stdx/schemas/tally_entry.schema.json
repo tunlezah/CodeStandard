@@ -44,7 +44,7 @@
     "evidence_share": {"type": "number", "minimum": 0, "maximum": 1},
     "na_answers": {"type": "integer", "minimum": 0},
     "not_present_answers": {"type": "integer", "minimum": 0},
-    "production_repos": {"type": "integer", "minimum": 1},
+    "production_repos": {"type": "integer", "minimum": 0},
     "repos_with_vote": {"type": "integer", "minimum": 0},
     "stability": {
       "type": [

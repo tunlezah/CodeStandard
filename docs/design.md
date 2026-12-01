@@ -54,7 +54,10 @@ accepted policy records; advisory entries never block.
 Assigned per question and language in `tally.py`. One repo, one vote.
 
 - A repo **follows** an option when at least 70% of its files with evidence use it. A file showing two options gives each half a vote.
-- **Consensus**: at least 80% of repos follow the same option.
+- **Consensus**: at least 80% of repos follow the same option. Repos are counted per language: only production
+  repos with at least `min_files_per_repo` in-scope files in the language. A repo with no code in a language does
+  not lower that language's standings, and a language found in a single repo still yields rules, each flagged as
+  observed in only one repository.
 - **Majority**: more than half do. The rest are repo-level deviations.
 - **Split**: otherwise. It is an open decision, not a rule, until Checkpoint B settles it.
 - **Insufficient**: fewer than 10 files gave evidence.

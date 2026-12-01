@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Standings are counted over the production repos that contain the language (at least `min_files_per_repo`
+  in-scope files), not over every production repo in the run. A C-only repo used to cap every Python rule at
+  `majority`, and a language found in one repo was always `insufficient`; such a language now yields rules
+  flagged as observed in only one repository. `production_repos` in a tally entry holds the per-language count.
 - A run no longer stops for good at the first unanswered question. `thresholds.stage_stop_unanswered_share`
   (default 0.05) sets the share of asked question/unit pairs that may lack a usable answer, failed calls
   included. Above it the stage exits 12; below it the run goes on and reports the count. Set it to 0 for the

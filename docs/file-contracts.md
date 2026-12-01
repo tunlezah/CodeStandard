@@ -47,6 +47,11 @@ run seed, but its accuracy is a reviewed sample estimate, not proof of policy co
 Inventory status includes `excluded:lfs` for Git LFS pointer files; the pointer text is not inspected as
 source evidence.
 
+In each `tallies/tallies.json` entry, `production_repos` is the number of production repos that can vote
+on that language: those with at least `thresholds.min_files_per_repo` in-scope files in it (every production
+repo for the language `all`). Standings are shares of that number, so it can be smaller than the number of
+production repos in the run, and it is 0 when no repo has enough files.
+
 Rejected answer lines include `lang`, `qid`, and `unit_id` when the parser can resolve those fields, so
 reject counts can be grouped with the corresponding evidence and unanswered pairs.
 

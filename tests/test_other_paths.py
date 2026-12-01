@@ -127,6 +127,29 @@ class OtherLanguageTest(Tmp):
         self.assertIn("struct reading", outline)
         self.assertIn('"common.h"', outline)
 
+    def test_a_repo_without_a_language_does_not_lower_that_languages_standing(self):
+        shutil.copytree(DEMO / "repos", self.tmp / "repos")
+        for name in ("temp", "humid", "press", "light"):
+            target = self.tmp / "repos" / "delta" / "src" / f"{name}_sensor.c"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(C_FILE.format(name=name))
+        config = self.tmp / "stdx.toml"
+        config.write_text(read_text(DEMO / "stdx.toml") + '\n[[repos]]\nname = "delta"\npath = "repos/delta"\n')
+        self.assertEqual(main(["--config", str(config), "run-all", "--no-checkpoints"]), 0)
+        self.assertEqual(main(["--config", str(config), "check"]), 0)
+        languages = read_json(self.tmp / "work" / "tallies" / "tallies.json")["languages"]
+        # all three Python repos agree; the C-only repo is not counted against them
+        paths = languages["python"]["TYP-09"]
+        self.assertEqual((paths["standing"], paths["repos_following"], paths["production_repos"]), ("consensus", 3, 3))
+        # C lives in one repo, which is enough for a rule, flagged as seen in one repository only
+        names = languages["c"]["NAM-01"]
+        self.assertEqual((names["standing"], names["winner"]), ("consensus", "snake_case"))
+        self.assertEqual(names["production_repos"], 1)
+        standard = read_text(self.tmp / "work" / "out" / "CODING_STANDARD.md")
+        self.assertIn("c: consensus, 1 of 1 production repos with c code follow it", standard)
+        self.assertIn("Observed in only one repository.", standard)
+        self.assertIn("python: consensus, 3 of 3 production repos with python code follow it", standard)
+
 
 PACKET_C = """#include <stdio.h>
 int parse_packet(struct packet *out, int len)

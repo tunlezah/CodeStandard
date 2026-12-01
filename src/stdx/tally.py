@@ -101,6 +101,26 @@ def stability(
     return same / rounds
 
 
+def voting_repos(inventories, min_files):
+    """{language: production repos with at least min_files in-scope files in that language}.
+
+    Standings are counted over these repos only. A repo with no code in a language is not asked
+    about it, so it must not lower that language's standing.
+    """
+    counts = Counter(
+        (file["lang"], inv["repo"])
+        for inv in inventories
+        if inv["tier"] == "production"
+        for file in inv["files"]
+        if file["status"] == "in"
+    )
+    out = defaultdict(set)
+    for (lang, repo), files in counts.items():
+        if files >= min_files:
+            out[lang].add(repo)
+    return out
+
+
 def _evidence(ctx, view, winner, limit=3):
     out = []
     for repo in sorted(view):
@@ -134,6 +154,7 @@ def run_tally(ctx):
         for inv in inventories
         for file in inv["files"]
     }
+    can_vote = voting_repos(inventories, th["min_files_per_repo"])
     observed, declared, research = defaultdict(list), defaultdict(list), defaultdict(list)
     response_counts = Counter()
     response_sources = defaultdict(set)
@@ -162,13 +183,14 @@ def run_tally(ctx):
         repo_lists = {repo: [sorted(options) for options in files.values()] for repo, files in view.items()}
         outline = q["applies_to"] == "outline"
         min_units = 1 if outline else th["min_evidence_units"]
-        min_repos = min(2, len(production))
+        voters = len(production) if lang == "all" else len(can_vote[lang])
+        min_repos = min(2, voters)
         standing, winner, per_repo = team_standing(
             repo_lists,
             th,
             min_units,
             min_repos,
-            total_repos=len(production),
+            total_repos=voters,
             min_files_per_repo=th["min_files_per_repo"],
         )
         pooled = summarise([options for lists in repo_lists.values() for options in lists], th["repo_follows"])
@@ -203,7 +225,7 @@ def run_tally(ctx):
             "winner": winner,
             "per_repo": per_repo,
             "repos_with_evidence": len(per_repo),
-            "production_repos": len(production),
+            "production_repos": voters,
             "repos_with_vote": sum(1 for r in per_repo.values() if r["files"] >= th["min_files_per_repo"]),
             "files_with_evidence": pooled["files"],
             "files_asked": len(asked_files),
@@ -240,7 +262,7 @@ def run_tally(ctx):
                 min_repos,
                 (standing, winner),
                 f"{ctx.cfg['seed']}:{lang}:{qid}",
-                total_repos=len(production),
+                total_repos=voters,
                 min_files_per_repo=th["min_files_per_repo"],
             )
             entry["evidence"] = _evidence(ctx, view, winner)
