@@ -230,7 +230,10 @@ def _check_python(path, check, params):
     if check == "python_max_line_length":
         limit = params.get("limit")
         if not isinstance(limit, int) or limit < 1:
-            raise SystemExit("python_max_line_length requires enforcement.limit as a positive integer")
+            raise SystemExit(
+                "python_max_line_length needs a line limit; add \"params\": {\"limit\": 100} (a positive integer) "
+                "to the rule's enforcement in the policy file"
+            )
         findings.extend(
             (number, f"line has {len(line)} characters; limit is {limit}")
             for number, line in enumerate(text.splitlines(), 1)

@@ -194,6 +194,26 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.run_cli("conform", "--target-repo", gamma), 1)
         self.assertEqual(self.run_cli("conform", "--target-repo", str(self.tmp / "repos" / "alpha")), 0)
 
+    def test_line_length_check_says_where_its_limit_goes(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.run_cli("policy-init")
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        rule = next(rule for rule in policy["rules"] if rule["id"] == "python:NAM-01")
+        rule.update(decision="accept", owner="lead", rationale="Readable diffs", strength="must")
+        rule["enforcement"] = {"type": "check", "check": "python_max_line_length"}
+        write_json(rules, policy)
+        alpha = str(self.tmp / "repos" / "alpha")
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("conform", "--target-repo", alpha)
+        self.assertIn('"params": {"limit": 100}', str(stop.exception))
+        rule["enforcement"]["params"] = {"limit": 40}
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("conform", "--target-repo", alpha), 1)
+        rule["enforcement"]["params"] = {"limit": 200}
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("conform", "--target-repo", alpha), 0)
+
     def test_policy_decision_without_an_owner_is_refused(self):
         self.run_cli("run-all", "--no-checkpoints")
         self.run_cli("policy-init")

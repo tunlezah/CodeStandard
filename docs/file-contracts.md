@@ -59,6 +59,7 @@ reject counts can be grouped with the corresponding evidence and unanswered pair
 findings; a person records `accept`, `reject`, or `revise`, owner, rationale, applicability, path-glob
 exceptions with reasons, strength, and evidence provenance. Only accepted or revised entries appear in generated policy guidance.
 An `advisory` entry does not block; a `check` entry names one of the built-in conformance checks.
+`python_max_line_length` takes its limit from `"params": {"limit": N}` in the same `enforcement` object.
 `stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
 and `stdx conform --target-repo PATH` runs only explicit blocking checks.
 
