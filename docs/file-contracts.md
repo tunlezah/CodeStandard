@@ -47,6 +47,11 @@ run seed, but its accuracy is a reviewed sample estimate, not proof of policy co
 Inventory status includes `excluded:lfs` for Git LFS pointer files; the pointer text is not inspected as
 source evidence.
 
+A model answer about a Python unit carries `anchor_in`: `code` when its anchor is still on the cited line
+after comments and strings are blanked, `comment_or_string` when the answer rests on what a comment or a
+string says. It is empty for other languages and for answers without a line. Each `tallies/tallies.json`
+entry counts the second kind in `comment_anchored_answers`.
+
 In each `tallies/tallies.json` entry, `production_repos` is the number of production repos that can vote
 on that language: those with at least `thresholds.min_files_per_repo` in-scope files in it (every production
 repo for the language `all`). Standings are shares of that number, so it can be smaller than the number of
@@ -81,6 +86,7 @@ Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTE
 | Check | Effect |
 | --- | --- |
 | Wrong field count, unknown unit, unknown question, unknown option | Line rejected. |
+| Anchor shorter than three characters, without a letter or digit, or only a keyword | Line rejected. |
 | Anchor not on the cited line | One line either side is accepted and corrected; otherwise rejected. |
 | Option marked `*` in the bank, or NA | No line or anchor needed. |
 | Note contains a judgement word (good, clean, messy...) | Note rejected. |

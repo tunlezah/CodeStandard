@@ -157,6 +157,7 @@ def run_tally(ctx):
     can_vote = voting_repos(inventories, th["min_files_per_repo"])
     observed, declared, research = defaultdict(list), defaultdict(list), defaultdict(list)
     response_counts = Counter()
+    comment_anchored = Counter()
     response_sources = defaultdict(set)
     for a in load_answers(ctx):
         if a["qid"] not in questions:
@@ -170,6 +171,7 @@ def run_tally(ctx):
         else:
             key = (a["lang"], a["qid"])
             response_counts[(a["lang"], a["qid"], a["option"])] += 1
+            comment_anchored[key] += a.get("anchor_in") == "comment_or_string"
             response_sources[key].add(a["source"])
             observed.setdefault(key, [])
             if a["option"] != "NA":
@@ -234,6 +236,7 @@ def run_tally(ctx):
             "evidence_share": round(evidence_share, 3),
             "na_answers": sum(response_counts[(lang, qid, o)] for o in ["NA"]),
             "not_present_answers": sum(response_counts[(lang, qid, o)] for o in q["absent"]),
+            "comment_anchored_answers": comment_anchored[(lang, qid)],
             "pooled_top": pooled["top"],
             "pooled_share": pooled["share"],
             "sources": sorted(response_sources[(lang, qid)]),

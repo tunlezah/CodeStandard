@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- An anchor must be able to identify its line: three or more characters, a letter or digit among them, and not
+  a bare keyword. `A|U1|NAM-06|full_words|41|e` was accepted for `def ld_cfg(p):`. The observe prompt says so, and
+  its example uses question ids that are not in the bank, so a copied example line is refused. Prompt change:
+  expect new reject reasons `anchor too short` and `anchor is only a keyword`; every call id changes.
+- Python answers record `anchor_in` (`code` or `comment_or_string`), and each tally entry counts the answers that
+  rest only on a comment or a string in `comment_anchored_answers`.
 - The avoid stage no longer asks the model to propose constructs for a language with no settled practice and
   no declared rule. The prompt says to judge only from those lists, so with both empty any answer was a guess.
 - Questions promoted from notes count the files they were asked about. The count looked at round 1 only, so it

@@ -59,6 +59,8 @@ private repositories.
 - `obs/rejects.jsonl` gives every refused line with its reason. The report lists reject reasons and
   unanswered pairs; the audit table reports accuracy only for human-reviewed responses.
 - Mostly `anchor not on line`: the model is inventing evidence. Lower `max_units` and `max_questions`.
+- Mostly `anchor too short` or `anchor is only a keyword`: the model cites a line without copying a name
+  from it. Answers anchored on one letter or on `def` were accepted before and proved nothing.
 - Mostly `not a finding line`: the model is writing prose. Check the endpoint is not adding a chat template twice, and lower `max_output_tokens` only if answers are being cut off.
 - Mostly `unknown option`: the model is paraphrasing options. Shorten option names in the bank.
 - `unanswered` above zero after the retry: later units are being skipped. Lower `max_units`.

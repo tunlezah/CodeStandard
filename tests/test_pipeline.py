@@ -54,6 +54,10 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("#### ARC-01", standard)
         nam01 = tallies["languages"]["python"]["NAM-01"]
         self.assertEqual((nam01["standing"], nam01["winner"], nam01["sources"]), ("majority", "snake_case", ["script"]))
+        # Python answers say whether their anchor is code or only a comment or a string
+        places = {a["anchor_in"] for a in read_jsonl(self.work / "obs" / "answers.jsonl") if a["lang"] == "python"}
+        self.assertEqual(places, {"", "code", "comment_or_string"})
+        self.assertGreater(tallies["languages"]["python"]["TYP-09"]["comment_anchored_answers"], 0)
         # a question promoted from notes is asked in round 2, and the files it was asked about are counted
         retry = tallies["languages"]["python"]["X-001"]
         self.assertGreaterEqual(retry["files_asked"], retry["files_with_evidence"])

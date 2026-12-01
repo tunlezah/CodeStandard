@@ -6,9 +6,10 @@ stopped run resumes by simply running the stage again.
 
 from concurrent.futures import ThreadPoolExecutor
 
+from .lang_python import mask_python
 from .model import make_model
-from .parse import parse_observe
-from .prompts import render_observe, render_units
+from .parse import anchor_place, parse_observe
+from .prompts import file_lines, render_observe, render_units
 from .util import log, read_jsonl, read_text, short_hash, write_jsonl, write_text
 
 
@@ -23,10 +24,25 @@ def _load(ctx):
     return units, questions, calls
 
 
+def anchored_in(ctx, unit, answer, masked):
+    """Where a Python answer's anchor lies: 'code', 'comment_or_string', or '' when that is not checked.
+
+    masked caches each file's lines with comments and strings blanked out.
+    """
+    if unit["lang"] != "python" or not answer["line"]:
+        return ""
+    key = (unit["repo"], unit["path"])
+    if key not in masked:
+        masked[key] = mask_python("\n".join(file_lines(ctx, *key)))
+    lines = masked[key]
+    return anchor_place(answer["anchor"], lines[answer["line"] - 1]) if answer["line"] <= len(lines) else ""
+
+
 def rebuild(ctx):
     """Parse every raw answer again and rewrite answers, notes, rejects and the per-call log."""
     units, questions, calls = _load(ctx)
     answers, notes, rejects, done, seen = [], [], [], [], set()
+    masked = {}
     for call in sorted(calls, key=lambda c: c["call_id"]):
         if not raw_path(ctx, call).exists():
             continue
@@ -53,6 +69,7 @@ def rebuild(ctx):
                     "option": a["option"],
                     "line": a["line"],
                     "anchor": a["anchor"],
+                    "anchor_in": anchored_in(ctx, tags[a["tag"]], a, masked),
                     "source": "doc" if call["role"] == "doc" else "model",
                     "round": call["round"],
                     "call_id": call["call_id"],

@@ -13,7 +13,7 @@ from stdx.avoid import propose
 from stdx.cli import main
 from stdx.config import Ctx, load_config
 from stdx.model import HttpModel
-from stdx.parse import parse_observe
+from stdx.parse import parse_observe, weak_anchor
 from stdx.prompts import render_units
 from stdx.util import read_json, read_jsonl, read_text
 
@@ -197,7 +197,9 @@ class PromptTest(Tmp):
         question = {"id": "SEC-05", "options": ["checked", "not_checked"], "absent": []}
         shown = [line.split(": ", 1) for line in block.splitlines() if line[:1].isdigit() and ": " in line]
         self.assertEqual(len(shown), 9)
-        for number, text in shown:
+        strong = [(number, text) for number, text in shown if not weak_anchor(text)]
+        self.assertEqual(len(strong), 6)  # every line but the three lone braces
+        for number, text in strong:
             raw = f"A|U1|SEC-05|checked|{number}|{text.strip()}"
             answers, _, rejects, _ = parse_observe(raw, tags, {"SEC-05": question}, linemaps)
             self.assertEqual((len(answers), rejects), (1, []), raw)

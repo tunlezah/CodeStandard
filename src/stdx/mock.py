@@ -3,7 +3,7 @@
 Behaviour, so tests can steer it:
 - observe: reads the units, the lens and the questions from the prompt text alone, as a model must.
   A prompt it cannot read gets an empty answer, so a broken prompt fails the tests.
-  Answers every question with its first option, anchored on the unit's first code line.
+  Answers every question with its first option, anchored on the unit's first word that is not a keyword.
   Documents answer NA, except NAM-01 when the document mentions snake_case.
   A line containing 'MOCK <question id>=<option>' in a unit overrides that answer.
   Promoted (X-) questions get 'yes' when the unit calls retry(, otherwise 'no'.
@@ -17,7 +17,7 @@ Behaviour, so tests can steer it:
 import re
 
 from .config import LENS_NAMES
-from .parse import meaningful_idents
+from .parse import meaningful_idents, weak_anchor
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
 OVERRIDE = re.compile(r"MOCK ([A-Z]+-\d+)=(\w+)")
@@ -72,7 +72,8 @@ class MockModel:
         for tag, (role, linemap) in units.items():
             text = "\n".join(linemap.values())
             overrides = dict(OVERRIDE.findall(text))
-            first = next(((n, WORD.search(t).group(0)) for n, t in linemap.items() if WORD.search(t)), None)
+            words = ((n, word) for n, t in linemap.items() for word in WORD.findall(t))
+            first = next(((n, word) for n, word in words if not weak_anchor(word)), None)
             retry = next(((n, "retry(") for n, t in linemap.items() if "retry(" in t), None)
             is_doc = role == "doc"
             stated = next(((n, "snake_case") for n, t in linemap.items() if "snake_case" in t), None)
