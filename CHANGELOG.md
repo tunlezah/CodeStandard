@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The C measurer no longer reads a call after `return` or `else` as a function definition. The names of
+  functions a file calls were counted as that file's own naming style.
 - The HTTP client refuses redirects. A 302 from the endpoint used to be followed: the API key went to the other
   host and its reply was stored as a model answer. A plain-http endpoint that is not this machine gets a warning.
 - Only regular files inside a repo are read. A symbolic link is never followed or read: not a linked file, not a

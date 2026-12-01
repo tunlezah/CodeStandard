@@ -13,6 +13,8 @@ FUNCTION = re.compile(
 TYPE = re.compile(r"\b(?:struct|class|enum|union)\s+([A-Za-z_]\w*)")
 TYPEDEF = re.compile(r"\btypedef\s+[^;{}]+?\s+([A-Za-z_]\w*)\s*;", re.S)
 DEFINE = re.compile(r"(?m)^\s*#\s*define\s+([A-Za-z_]\w*)")
+# words that can stand before a call, so "return compute(x)" is not read as a definition of compute
+NOT_A_TYPE = re.compile(r"\b(?:return|else|case|goto|throw|new|delete|sizeof|do|co_return|co_yield|co_await)\b")
 COMMENT_OR_STRING = re.compile(
     r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.S
 )
@@ -35,7 +37,7 @@ def measure_c(text):
 
     for match in FUNCTION.finditer(code):
         case = name_case(match.group(1))
-        if case != "neutral":
+        if case != "neutral" and not NOT_A_TYPE.search(code, match.start(), match.start(1)):
             record("NAM-01", case if case in ("snake_case", "camelCase", "PascalCase") else "other", match)
     for regex in (TYPE, TYPEDEF):
         for match in regex.finditer(code):

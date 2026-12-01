@@ -203,6 +203,13 @@ class CTest(unittest.TestCase):
         source = '/* int oldStyle(void) */\n// int otherStyle(void)\nconst char *text = "int inString(void)";\n'
         self.assertEqual(self.options(source, "NAM-01"), set())
 
+    def test_a_call_after_return_is_not_a_definition(self):
+        source = (
+            "int read_sensor(void)\n{\n    if (ready)\n        return computeValue(1);\n"
+            "    else\n        return SomeLib_Init(2);\n}\n"
+        )
+        self.assertEqual(self.options(source, "NAM-01"), {"snake_case"})
+
     def test_single_lowercase_words_say_nothing_about_the_function_style(self):
         self.assertEqual(self.options("int main(void)\n{\n    return 0;\n}\n", "NAM-01"), set())
 
