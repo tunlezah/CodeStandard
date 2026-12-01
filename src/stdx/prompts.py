@@ -1,11 +1,12 @@
 """Prompt rendering. Units are shown with their real file line numbers so answers can cite them."""
 
+import re
 from pathlib import Path
-from html import escape
 
 from .config import LENS_NAMES
 from .util import fill, read_text, redact_secrets
 
+DATA_TAG = re.compile(r"<(/?)unit-data")
 _line_cache = {}
 
 
@@ -21,12 +22,21 @@ def file_lines(ctx, repo, path):
     return _line_cache[key]
 
 
+def shown_line(text):
+    """Return one source line as the model is shown it: credentials masked, the data tag made inert.
+
+    Nothing else is changed, so the model reads real code. Answers are checked against this same
+    text, so an anchor copied from the prompt is always found.
+    """
+    return DATA_TAG.sub(r"<\1unit_data", redact_secrets(text))
+
+
 def unit_linemap(ctx, unit):
-    """{line number: text} for exactly the lines the model is shown for this unit."""
+    """{line number: text} for exactly the lines the model is shown for this unit, as it is shown them."""
     lines = file_lines(ctx, unit["repo"], unit["path"])
     numbers = list(range(1, unit["header_end"] + 1)) if unit["header_end"] else []
     numbers += range(unit["start"], min(unit["end"], len(lines)) + 1)
-    return {n: lines[n - 1] for n in numbers if n <= len(lines)}
+    return {n: shown_line(lines[n - 1]) for n in numbers if n <= len(lines)}
 
 
 def render_units(ctx, units):
@@ -40,7 +50,7 @@ def render_units(ctx, units):
             f"=== UNIT {tag} | repo={unit['repo']} | path={unit['path']} | "
             f"lang={unit['lang']} | role={unit['role']} ==="
         )
-        body = "\n".join(f"{n}: {escape(redact_secrets(text))}" for n, text in linemap.items())
+        body = "\n".join(f"{n}: {text}" for n, text in linemap.items())
         blocks.append(f"<unit-data id=\"{tag}\">\n{head}\n{body}\n</unit-data>")
     return "\n".join(blocks), tags, linemaps
 

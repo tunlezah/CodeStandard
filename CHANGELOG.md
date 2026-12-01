@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Prompts show source lines as written. They were HTML-escaped (`out-&gt;len`, `&quot;text&quot;`) while answers were
+  checked against the unescaped line, so a correct answer with an anchor copied from the prompt was refused. Answers
+  are now checked against exactly the text shown. Only credentials are masked and a literal data tag is made inert.
+  Expect fewer `anchor not on line` rejects on code with operators and strings; rerun the pilot calls to compare.
 - Restored `lang_c.py` and the current `inventory.py` and `parse.py`, which the last upload left out, and stopped
   tracking compiled files. Added the reviewed-answer fixture `tests/data/reviewed_answers.jsonl` and tests for the
   C measurer, owner policy, conformance, `stdx evaluate` and `stdx seed-compare`.
