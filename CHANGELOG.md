@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Credential masking in prompts and snippets covers literal values only: a quoted value or a token-like word
+  given to a name such as `password` or `token`. It used to mask whatever followed such a name, so
+  `secret = os.environ["KEY"]` and `token: str` reached the model as `[REDACTED]` and the evidence was lost.
 - The mock model builds its observe answers from the prompt text alone. It used to be handed the parsed lines and
   questions, so a prompt the validator disagreed with still passed every test.
 - Prompts show source lines as written. They were HTML-escaped (`out-&gt;len`, `&quot;text&quot;`) while answers were

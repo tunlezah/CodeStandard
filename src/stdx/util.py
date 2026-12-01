@@ -10,9 +10,12 @@ import time
 from pathlib import Path
 
 VERBOSE = False
-SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(?<![A-Za-z0-9])(password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)"
-    r"\b(\s*[:=]\s*)((?:Bearer\s+)?[^\s,;]+)"
+SECRET_NAME = r"(?<![A-Za-z0-9])(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)\b"
+# a quoted value: API_TOKEN = "abc", {"password": "abc"}, headers["Authorization"] = "Bearer abc"
+QUOTED_SECRET = re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?\]?\s*[:=]\s*)([\"'])(?:Bearer\s+)?[^\"'\s]+\2")
+# an unquoted value that reads as a credential, not as code: six or more token characters with a digit
+BARE_SECRET = re.compile(
+    r"(?i)(" + SECRET_NAME + r"\s*[:=]\s*)(?:Bearer\s+)?(?=[A-Za-z0-9+/_.~-]*\d)[A-Za-z0-9+/_.~-]{6,}=*(?=[\s,;]|$)"
 )
 SECRET_TOKEN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b")
 
@@ -179,8 +182,13 @@ def csv_safe(value):
 
 
 def redact_secrets(text):
-    """Redact common credential assignments and recognizable token formats from text."""
-    text = SECRET_ASSIGNMENT.sub(r"\1\2[REDACTED]", text)
+    """Return text with literal credentials masked: values given to secret-like names, and known token formats.
+
+    Only literal values are masked. An expression, a call or a type annotation after a name such as
+    token or secret is code, not a credential, and is left as written.
+    """
+    text = QUOTED_SECRET.sub(r"\1\2[REDACTED]\2", text)
+    text = BARE_SECRET.sub(r"\1[REDACTED]", text)
     text = SECRET_TOKEN.sub("[REDACTED]", text)
     return re.sub(
         r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",

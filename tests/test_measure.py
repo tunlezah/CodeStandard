@@ -6,7 +6,7 @@ from stdx.inventory import file_role
 from stdx.lang_c import measure_c
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
-from stdx.util import glob_match, name_case, window_chunks
+from stdx.util import glob_match, name_case, redact_secrets, window_chunks
 
 SOURCE = '''"""Module docstring."""
 import os
@@ -51,6 +51,29 @@ class UtilTest(unittest.TestCase):
         }
         for name, expected in cases.items():
             self.assertEqual(name_case(name), expected, name)
+
+    def test_redaction_leaves_code_as_written(self):
+        for line in (
+            'secret = os.environ["PYAUTH_SIGNING_KEY"]',
+            "def verify_token(token: str, expected: str) -> bool:",
+            'scheme, _, token = header.partition(" ")',
+            "def login(user, password=None):",
+            'headers = {"Authorization": f"Bearer {token}"}',
+            "if token == expected:",
+            "token = lexer.next_token2()",
+            "    char *token = strtok(buffer, delimiters);",
+        ):
+            self.assertEqual(redact_secrets(line), line)
+
+    def test_redaction_masks_literal_credentials(self):
+        self.assertEqual(redact_secrets('API_TOKEN = "abc123"'), 'API_TOKEN = "[REDACTED]"')
+        self.assertEqual(redact_secrets("{'password': 'hunter2'}"), "{'password': '[REDACTED]'}")
+        self.assertEqual(
+            redact_secrets('headers["Authorization"] = "Bearer abc.def"'), 'headers["Authorization"] = "[REDACTED]"'
+        )
+        self.assertEqual(redact_secrets("export DB_PASSWORD=hunter22"), "export DB_PASSWORD=[REDACTED]")
+        self.assertEqual(redact_secrets("Authorization: Bearer abc123def456"), "Authorization: [REDACTED]")
+        self.assertEqual(redact_secrets("key = ghp_" + "a1" * 12), "key = [REDACTED]")
 
     def test_window_chunks_cover_every_line_once(self):
         lines = ["x = 1"] * 50
