@@ -23,7 +23,7 @@ in `docs/pilot.md` before relying on model-read findings.
 From the project root:
 
 ```sh
-python3 -m unittest discover -s tests -t .          # 53 tests, about 3 seconds
+python3 -m unittest discover -s tests -t .          # a few seconds
 python3 bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
 less examples/demo/work/out/CODING_STANDARD.md
 ```

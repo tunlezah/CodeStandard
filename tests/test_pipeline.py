@@ -1,5 +1,7 @@
 """End-to-end runs over the demo repos with the mock model. No network, no third-party packages."""
 
+import contextlib
+import io
 import shutil
 import subprocess
 import tempfile
@@ -7,9 +9,12 @@ import unittest
 from pathlib import Path
 
 from stdx.cli import EXIT_CHECKPOINT, EXIT_WAITING, main
-from stdx.util import read_json, read_jsonl, read_text
+from stdx.evaluation import evaluate_cases, load_cases
+from stdx.stability import compare_runs
+from stdx.util import read_json, read_jsonl, read_text, write_json
 
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
+FIXTURES = Path(__file__).resolve().parent / "data" / "reviewed_answers.jsonl"
 
 
 class PipelineTest(unittest.TestCase):
@@ -118,6 +123,76 @@ class PipelineTest(unittest.TestCase):
         covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
+
+    def test_policy_needs_an_owner_decision_before_anything_blocks(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.assertEqual(self.run_cli("policy-init"), 0)
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        self.assertEqual({rule["decision"] for rule in policy["rules"]}, {"pending"})
+        gamma = str(self.tmp / "repos" / "gamma")
+        # nothing is approved yet, so no rule is rendered and nothing blocks
+        self.assertEqual(self.run_cli("policy-render"), 0)
+        self.assertIn("No accepted rules are recorded", read_text(self.work / "out" / "AGENTS.md"))
+        self.assertEqual(self.run_cli("conform", "--target-repo", gamma), 0)
+        # an owner accepts two rules and names a check for one of them
+        by_id = {rule["id"]: rule for rule in policy["rules"]}
+        by_id["python:NAM-01"].update(
+            decision="accept", owner="lead", rationale="PEP 8", strength="must",
+            enforcement={"type": "check", "check": "python_function_snake_case"},
+        )
+        by_id["python:ERR-02"].update(decision="accept", owner="lead", rationale="Easier to debug", strength="should")
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("policy-check"), 0)
+        self.assertEqual(self.run_cli("policy-render"), 0)
+        agents = read_text(self.work / "out" / "AGENTS.md")
+        self.assertIn("python:NAM-01", agents)
+        self.assertIn("python:ERR-02", agents)
+        self.assertNotIn("python:DEP-01", agents)
+        # only the rule with a named check blocks: gamma names its functions in camelCase, alpha does not
+        self.assertEqual(self.run_cli("conform", "--target-repo", gamma), 1)
+        self.assertEqual(self.run_cli("conform", "--target-repo", str(self.tmp / "repos" / "alpha")), 0)
+
+    def test_policy_decision_without_an_owner_is_refused(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.run_cli("policy-init")
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        policy["rules"][0].update(decision="accept", strength="must")
+        write_json(rules, policy)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("policy-check")
+        self.assertIn("owner is required for a human decision", str(stop.exception))
+
+    def test_evaluate_scores_reviewed_answers_by_language_and_question(self):
+        scores = evaluate_cases(load_cases(FIXTURES))
+        self.assertEqual((scores["python:NAM-06"]["cases"], scores["python:NAM-06"]["correct"]), (3, 2))
+        self.assertEqual(scores["python:NAM-08"]["not_present"], 1)
+        c_scores = scores["c:ERR-01"]
+        self.assertEqual((c_scores["correct"], c_scores["na"]), (1, 1))
+        # invented evidence and prose are both refused, and both leave the question unanswered
+        self.assertEqual((c_scores["rejects"], c_scores["missing"]), (2, 2))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(main(["evaluate", "--fixtures", str(FIXTURES)]), 0)
+        self.assertIn("python:NAM-06 | 3 | 66.7%", printed.getvalue())
+
+    def test_seed_compare_reports_sample_overlap_and_agreement(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        other = self.tmp / "seed2.toml"
+        other.write_text("seed = 2\n" + read_text(self.config))
+        work2 = self.tmp / "work-seed2"
+        self.assertEqual(main(["--config", str(other), "--workdir", str(work2), "run-all", "--no-checkpoints"]), 0)
+        result = compare_runs([self.work, work2])
+        self.assertEqual(result["seeds"], [1, 2])
+        # the demo repos are smaller than the sample size, so both seeds read every file
+        self.assertEqual(result["sample_overlap_with_first"], result["sampled_files"])
+        self.assertTrue(result["questions"])
+        self.assertTrue(all(row["agree"] for row in result["questions"]))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(main(["seed-compare", "--workdirs", str(self.work), str(work2)]), 0)
+        self.assertIn("python:NAM-01 | majority/snake_case, majority/snake_case | yes", printed.getvalue())
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")

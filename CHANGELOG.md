@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Restored `lang_c.py` and the current `inventory.py` and `parse.py`, which the last upload left out, and stopped
+  tracking compiled files. Added the reviewed-answer fixture `tests/data/reviewed_answers.jsonl` and tests for the
+  C measurer, owner policy, conformance, `stdx evaluate` and `stdx seed-compare`.
 - Pilot audits now sample ordinary, `NA`, not-present, and unanswered model responses with question and
   unit identifiers. Human verdicts are summarized by language and question in the run report.
 - Repository prompt data is escaped and common credential values are redacted; HTTP proxy use now requires

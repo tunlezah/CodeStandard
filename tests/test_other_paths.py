@@ -11,7 +11,7 @@ from pathlib import Path
 from stdx.cli import main
 from stdx.config import Ctx, load_config
 from stdx.model import HttpModel
-from stdx.util import read_jsonl, read_text
+from stdx.util import read_json, read_jsonl, read_text
 
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
 
@@ -113,9 +113,11 @@ class OtherLanguageTest(Tmp):
         standard = read_text(work / "out" / "CODING_STANDARD.md")
         # the file-name case is script-measured for every language
         self.assertIn("#### NAM-05", standard)
-        # function-name case has no C measurer yet, so the question went to the model instead
+        # function-name case is measured by script for C, so the model is not asked about it
         asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") for q in call["qids"]}
-        self.assertIn("NAM-01", asked)
+        self.assertNotIn("NAM-01", asked)
+        nam01 = read_json(work / "tallies" / "tallies.json")["languages"]["c"]["NAM-01"]
+        self.assertEqual((nam01["winner"], nam01["sources"]), ("snake_case", ["script"]))
         # the seeded strcpy ban is searched in C files and its two uses are listed
         self.assertIn("unbounded string copies (c) | Prohibited (declared), severity high", standard)
         self.assertIn("2 hits in 2 of 10 files", standard)

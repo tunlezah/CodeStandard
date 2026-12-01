@@ -3,6 +3,7 @@
 import unittest
 
 from stdx.inventory import file_role
+from stdx.lang_c import measure_c
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
 from stdx.util import glob_match, name_case, window_chunks
@@ -123,6 +124,51 @@ class PythonTest(unittest.TestCase):
             self.assertTrue(lines[start - 1].startswith("def "), lines[start - 1])
         self.assertEqual(spans[0][0], 2)
         self.assertEqual(spans[-1][1], len(lines))
+
+
+C_SNAKE = """#include "reader.h"
+#define MAX_READINGS 16
+
+struct sensor_reading {
+    int raw_value;
+};
+
+static int read_sensor(struct sensor_reading *out)
+{
+    return 0;
+}
+"""
+
+
+class CTest(unittest.TestCase):
+    def options(self, source, qid):
+        return {option for found, option, _, _ in measure_c(source)["answers"] if found == qid}
+
+    def test_measures_function_type_and_macro_names(self):
+        self.assertEqual(self.options(C_SNAKE, "NAM-01"), {"snake_case"})
+        self.assertEqual(self.options(C_SNAKE, "NAM-03"), {"snake_case"})
+        self.assertEqual(self.options(C_SNAKE, "NAM-04"), {"UPPER_SNAKE"})
+
+    def test_camel_case_functions_and_pascal_case_types(self):
+        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
+        self.assertEqual(self.options(source, "NAM-01"), {"camelCase"})
+        self.assertEqual(self.options(source, "NAM-03"), {"PascalCase"})
+
+    def test_mixed_styles_are_both_reported(self):
+        source = "int read_sensor(void)\n{\n    return 0;\n}\nint readSensor(void)\n{\n    return 0;\n}\n"
+        self.assertEqual(self.options(source, "NAM-01"), {"snake_case", "camelCase"})
+
+    def test_answers_cite_a_real_line(self):
+        lines = C_SNAKE.splitlines()
+        for qid, option, line, anchor in measure_c(C_SNAKE)["answers"]:
+            self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_names_in_comments_and_strings_are_not_counted(self):
+        source = '/* int oldStyle(void) */\n// int otherStyle(void)\nconst char *text = "int inString(void)";\n'
+        self.assertEqual(self.options(source, "NAM-01"), set())
+
+    def test_single_lowercase_words_say_nothing_about_the_function_style(self):
+        self.assertEqual(self.options("int main(void)\n{\n    return 0;\n}\n", "NAM-01"), set())
 
 
 if __name__ == "__main__":
