@@ -14,7 +14,7 @@ from . import __version__
 from .avoid import decided_avoid
 from .config import LENS_NAMES
 from .inventory import in_scope, load_inventories
-from .tally import decided_tallies, load_decisions, rule_items
+from .tally import decided_tallies, deviation_rows, load_decisions, rule_items, write_deviations
 from .util import (
     md_cell,
     md_text,
@@ -591,6 +591,8 @@ def write_report(ctx, manifest):
 
 
 def run_render(ctx, config_path=None):
+    # deviations.csv is written again here so that it follows the Checkpoint B decisions
+    write_deviations(ctx, deviation_rows(ctx, decided_tallies(ctx)))
     summary = render_standard(ctx)
     write_report(ctx, write_manifest(ctx, config_path))
     return summary

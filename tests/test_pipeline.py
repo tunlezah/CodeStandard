@@ -101,10 +101,38 @@ class PipelineTest(unittest.TestCase):
         standard = read_text(self.work / "out" / "CODING_STANDARD.md")
         self.assertIn("#### ERR-05", standard)
         self.assertIn("Decided by the team at Checkpoint B", standard)
+        # the decided rule is counted for the option the team chose: alpha follows it, beta and gamma do not
+        self.assertIn("python: decided, 1 of 3 production repos with python code follow it", standard)
+        self.assertIn("beta does print_statements", standard)
+        self.assertIn("| ERR-05 | python | gamma | custom_wrapper |", standard)
+        deviations = read_text(self.work / "out" / "deviations.csv")
+        self.assertIn("ERR-05,python,repo,beta,,,print_statements,logging_framework", deviations)
+        self.assertNotIn("NAM-01", deviations)  # a dropped rule has no deviations
         self.assertIn("Agreed at the March review.", standard)
         self.assertNotIn("#### NAM-01", standard)
         self.assertIn("Not used (verified), confirmed", standard)
         self.assertIn("keep rule and fix code", standard)
+
+    def test_a_decision_that_cannot_be_applied_is_refused(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        decisions = self.work / "checkpoints" / "decisions.toml"
+        cases = {
+            '[rules."python:ERR-05"]\nwinner = "carrier_pigeon"\n': (
+                'winner = "carrier_pigeon" is not an option; '
+                "options are: logging_framework, print_statements, custom_wrapper"
+            ),
+            '[rules."python:ERR-99"]\ndrop = true\n': "names no question of this run",
+            '[rules."python:ERR-05"]\nwiner = "logging_framework"\n': "winer is not a known key",
+            '[declared."gamma:NAM-01"]\nresolution = "ignore it"\n': "resolution must be one of",
+            '[rule."python:ERR-05"]\ndrop = true\n': "[rule] is not a section",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                decisions.write_text(text)
+                with self.assertRaises(SystemExit) as stop:
+                    self.run_cli("run-all", "--no-checkpoints", "--from-stage", "draft")
+                self.assertIn("decisions.toml", str(stop.exception))
+                self.assertIn(expected, str(stop.exception))
 
     def test_files_mode_writes_prompts_and_waits(self):
         config = read_text(self.config).replace('mode = "mock"', 'mode = "files"')

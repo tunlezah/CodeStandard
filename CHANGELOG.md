@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `checkpoints/decisions.toml` is checked when it is read: unknown sections and keys, a rule key that names no
+  question of the run, a winner that is not an option of its question, and an unknown resolution all stop the
+  stage with the file name and the key. A winner that was not an option used to become a rule.
+- A question settled at Checkpoint B is restated for the chosen option: repos and files following it, deviations
+  and example. It used to show "0 of 3 repos" or keep the old winner's counts. `render` rewrites
+  `deviations.csv` with the decisions applied.
 - The config is checked when it is loaded. An unknown key is refused with the likely name (`call.code_token`:
   did you mean `call.code_tokens`?), as are a value of the wrong kind, counts below their minimum, a majority
   threshold above the consensus threshold, `max_unit_tokens` above `code_tokens`, and a file under `[paths]`

@@ -144,6 +144,66 @@ def _evidence(ctx, view, winner, limit=3):
     return out
 
 
+def evidence_by_question(answers):
+    """{(language, question id): answers that count as evidence}: production code, not NA, not from documents."""
+    out = defaultdict(list)
+    for a in answers:
+        if a["source"] != "doc" and a["tier"] != "research" and a["option"] != "NA":
+            out[(a["lang"], a["qid"])].append(a)
+    return out
+
+
+def winner_deviations(per_repo, view, winner, qid, lang):
+    """Return (repo deviations, deviations.csv rows) for one rule: every repo and file that differs."""
+    repos, rows = [], []
+    for repo, summary in sorted(per_repo.items()):
+        if summary["dominant"] != winner:
+            does = summary["dominant"] or f"mixed, mostly {summary['top']}"
+            repos.append({"repo": repo, "does": does, "share": summary["share"]})
+            rows.append([qid, lang, "repo", repo, "", "", does, winner])
+            continue
+        for path, options in sorted(view[repo].items()):
+            if winner not in options:
+                line = next(iter(options.values()))["line"]
+                rows.append([qid, lang, "file", repo, path, line or "", "+".join(sorted(options)), winner])
+    return repos, rows
+
+
+def apply_winner(ctx, entry, view, winner, qid, lang):
+    """Fill the fields of a tally entry that depend on which option won, and return the entry."""
+    repos, rows = winner_deviations(entry["per_repo"], view, winner, qid, lang)
+    entry["repos_following"] = sum(1 for r in entry["per_repo"].values() if r["dominant"] == winner)
+    entry["files_following"] = sum(1 for files in view.values() for options in files.values() if winner in options)
+    entry["evidence"] = _evidence(ctx, view, winner)
+    entry["repo_deviations"] = repos
+    entry["file_deviations"] = sum(1 for row in rows if row[2] == "file")
+    return entry
+
+
+def deviation_rows(ctx, tallies):
+    """Rows for deviations.csv from the tallies as they now stand, Checkpoint B decisions included."""
+    questions = {q["id"]: q for q in ctx.questions}
+    evidence = evidence_by_question(load_answers(ctx))
+    rows = []
+    for lang, entries in sorted(tallies["languages"].items()):
+        for qid, entry in sorted(entries.items()):
+            if entry["winner"] and qid in questions:
+                view = file_view(evidence[(lang, qid)], questions[qid]["absent"])
+                rows += winner_deviations(entry["per_repo"], view, entry["winner"], qid, lang)[1]
+    return rows
+
+
+def write_deviations(ctx, rows):
+    """Write out/deviations.csv and return the number of rows."""
+    path = ctx.p("out/deviations.csv")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["rule", "lang", "level", "repo", "path", "line", "observed", "team_practice"])
+        writer.writerows([csv_safe(value) for value in row] for row in rows)
+    return len(rows)
+
+
 def run_tally(ctx):
     th = ctx.cfg["thresholds"]
     questions = {q["id"]: q for q in ctx.questions}
@@ -177,7 +237,7 @@ def run_tally(ctx):
             if a["option"] != "NA":
                 observed[key].append(a)
 
-    languages, deviations, conflicts = {}, [], {}
+    languages, conflicts = {}, {}
     for lang, qid in sorted(observed):
         q = questions[qid]
         source_answers = observed[(lang, qid)]
@@ -257,8 +317,7 @@ def run_tally(ctx):
             ],
         }
         if winner:
-            entry["repos_following"] = sum(1 for r in per_repo.values() if r["dominant"] == winner)
-            entry["files_following"] = sum(1 for lists in repo_lists.values() for options in lists if winner in options)
+            apply_winner(ctx, entry, view, winner, qid, lang)
             entry["weighting_sensitive"] = pooled["top"] != winner or pooled["share"] < 0.5
             entry["stability"] = stability(
                 repo_lists,
@@ -270,20 +329,6 @@ def run_tally(ctx):
                 total_repos=voters,
                 min_files_per_repo=min_files,
             )
-            entry["evidence"] = _evidence(ctx, view, winner)
-            for repo, summary in sorted(per_repo.items()):
-                if summary["dominant"] != winner:
-                    does = summary["dominant"] or f"mixed, mostly {summary['top']}"
-                    entry["repo_deviations"].append({"repo": repo, "does": does, "share": summary["share"]})
-                    deviations.append([qid, lang, "repo", repo, "", "", does, winner])
-                    continue
-                for path, options in sorted(view[repo].items()):
-                    if winner not in options:
-                        line = next(iter(options.values()))["line"]
-                        deviations.append(
-                            [qid, lang, "file", repo, path, line or "", "+".join(sorted(options)), winner]
-                        )
-                        entry["file_deviations"] += 1
         for a in declared.get(qid, []):
             summary = per_repo.get(a["repo"])
             if summary and summary["dominant"] and summary["dominant"] != a["option"]:
@@ -321,37 +366,86 @@ def run_tally(ctx):
             "declared_conflicts": sorted(conflicts.values(), key=lambda c: c["key"]),
         },
     )
-    path = ctx.p("out/deviations.csv")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["rule", "lang", "level", "repo", "path", "line", "observed", "team_practice"])
-        writer.writerows([csv_safe(value) for value in row] for row in deviations)
+    deviations = write_deviations(ctx, deviation_rows(ctx, {"languages": languages}))
     counts = Counter(e["standing"] for entries in languages.values() for e in entries.values())
-    log("tally: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"; {len(deviations)} deviations")
+    log("tally: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"; {deviations} deviations")
     return dict(counts)
 
 
+DECISION_KEYS = {"rules": {"winner", "why", "drop"}, "avoid": {"confirmed", "drop"}, "declared": {"resolution"}}
+RESOLUTIONS = (
+    "keep rule and fix code",
+    "update rule",
+    "restrict rule scope",
+    "mark as aspirational",
+    "remove rule",
+    "keep as exception",
+)
+
+
 def load_decisions(ctx):
-    """Human decisions from Checkpoint B, kept in checkpoints/decisions.toml."""
+    """Human decisions from Checkpoint B, kept in checkpoints/decisions.toml, with their keys checked."""
     path = ctx.p("checkpoints/decisions.toml")
-    data = tomllib.loads(read_text(path)) if path.exists() else {}
-    return {section: data.get(section, {}) for section in ("rules", "avoid", "declared")}
+    try:
+        data = tomllib.loads(read_text(path)) if path.exists() else {}
+    except tomllib.TOMLDecodeError as error:
+        raise SystemExit(f"{path}: not valid TOML: {error}")
+    problems = [f"[{s}] is not a section; use rules, avoid or declared" for s in data if s not in DECISION_KEYS]
+    for section, allowed in DECISION_KEYS.items():
+        for name, decision in data.get(section, {}).items():
+            unknown = sorted(set(decision) - allowed) if isinstance(decision, dict) else ["(not a table)"]
+            use = ", ".join(sorted(allowed))
+            problems += [f'[{section}."{name}"] {key} is not a known key; use {use}' for key in unknown]
+    if problems:
+        raise SystemExit(f"{path}:\n  " + "\n  ".join(problems))
+    return {section: data.get(section, {}) for section in DECISION_KEYS}
+
+
+def decision_problems(decisions, tallies, questions):
+    """Return messages for decisions that name no question, no option of it, or no known conflict."""
+    problems = []
+    for name, decision in decisions["rules"].items():
+        lang, _, qid = name.partition(":")
+        if qid not in tallies["languages"].get(lang, {}) or qid not in questions:
+            problems.append(f'[rules."{name}"] names no question of this run; keys look like "python:NAM-01"')
+        elif decision.get("winner") and decision["winner"] not in questions[qid]["options"]:
+            options = ", ".join(questions[qid]["options"])
+            chosen = decision["winner"]
+            problems.append(f'[rules."{name}"] winner = "{chosen}" is not an option; options are: {options}')
+    conflicts = {c["key"] for c in tallies["declared_conflicts"]}
+    for name, decision in decisions["declared"].items():
+        if name not in conflicts:
+            problems.append(f'[declared."{name}"] names no declared rule that the code contradicts')
+        elif decision.get("resolution") not in RESOLUTIONS:
+            problems.append(f'[declared."{name}"] resolution must be one of: {", ".join(RESOLUTIONS)}')
+    return problems
 
 
 def decided_tallies(ctx):
-    """Tallies with Checkpoint B decisions applied: dropped rules removed, settled splits marked 'decided'."""
+    """Tallies with Checkpoint B decisions applied: dropped rules removed, settled questions marked 'decided'.
+
+    A decided question gets the counts, deviations and example of the option the person chose.
+    """
     tallies = read_json(ctx.p("tallies/tallies.json"))
-    decisions = load_decisions(ctx)["rules"]
+    questions = {q["id"]: q for q in ctx.questions}
+    decisions = load_decisions(ctx)
+    problems = decision_problems(decisions, tallies, questions)
+    if problems:
+        raise SystemExit(f"{ctx.p('checkpoints/decisions.toml')}:\n  " + "\n  ".join(problems))
+    evidence = None
     for lang in list(tallies["languages"]):
         for qid in list(tallies["languages"][lang]):
             entry = tallies["languages"][lang][qid]
-            decision = decisions.get(f"{lang}:{qid}", {})
+            decision = decisions["rules"].get(f"{lang}:{qid}", {})
             if decision.get("drop"):
                 del tallies["languages"][lang][qid]
                 continue
             if decision.get("winner"):
+                evidence = evidence_by_question(load_answers(ctx)) if evidence is None else evidence
+                view = file_view(evidence[(lang, qid)], questions[qid]["absent"])
                 entry["winner"], entry["standing"] = decision["winner"], "decided"
+                entry["stability"], entry["weighting_sensitive"] = None, False
+                apply_winner(ctx, entry, view, decision["winner"], qid, lang)
             entry["why"] = decision.get("why", "")
     return tallies
 

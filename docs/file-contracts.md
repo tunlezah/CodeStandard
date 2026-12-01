@@ -32,7 +32,8 @@ cross-checks the ids between files.
   checkpoints/<A|B|C>.approved   written by `stdx approve`
   calls/in, calls/out            prompt and answer files in `files` mode
   out/CODING_STANDARD.md
-  out/deviations.csv             rule, lang, level (repo or file), repo, path, line, observed, team_practice
+  out/deviations.csv             rule, lang, level (repo or file), repo, path, line, observed, team_practice;
+                                 written by `tally`, and again by `render` with Checkpoint B decisions applied
   out/run_report.md
   out/manifest.json              versions, hashes, thresholds, repos and commits for reproducibility
   out/audit_sample.csv           written by `stdx audit-sample`
@@ -131,3 +132,14 @@ resolution = "keep rule and fix code"
 ```
 
 `checkpoints/B_review.md` lists every key that needs a decision.
+
+The file is checked whenever it is read, and a problem stops the stage with the file name and the key:
+
+- sections are `rules`, `avoid` and `declared`; their keys are the ones shown above;
+- a `rules` key must name a language and question of this run, and `winner` must be one of that question's
+  options;
+- a `declared` key must name a conflict listed in `B_review.md`, and `resolution` must be one of: keep rule
+  and fix code, update rule, restrict rule scope, mark as aspirational, remove rule, keep as exception.
+
+A question with a `winner` is restated for that option: the repos and files that follow it, the repos and
+files that deviate, and its example. `render` writes `out/deviations.csv` again with these decisions applied.
