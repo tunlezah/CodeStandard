@@ -125,12 +125,24 @@ def make_model(ctx):
     return MockModel(ctx)
 
 
-def cached_complete(ctx, model, stage, system, user, meta):
-    """Complete once per distinct prompt. The raw answer is kept under <stage>/raw/ so reruns are free.
+def model_fingerprint(cfg):
+    """Return a short hash of the settings that change what the model answers.
 
-    Returns None when a files-mode answer is still outstanding.
+    It is part of every call id and cache key, so an answer from another model, or from the same
+    model asked differently, is never reused.
     """
-    key = short_hash(stage, system, user)
+    model, call = cfg["model"], cfg["call"]
+    extra = json.dumps(model.get("extra_body", {}), sort_keys=True)
+    return short_hash(model["mode"], model["name"], call["temperature"], call["max_output_tokens"], extra)
+
+
+def cached_complete(ctx, model, stage, system, user, meta, attempt=0):
+    """Complete once per distinct prompt, model and attempt. The raw answer is kept under <stage>/raw/.
+
+    A retry passes a higher attempt number, so it is asked afresh and not handed the answer that
+    was just refused. Returns None when a files-mode answer is still outstanding.
+    """
+    key = short_hash(stage, system, user, model_fingerprint(ctx.cfg), attempt)
     path = ctx.p(f"{stage}/raw/{key}.txt")
     if path.exists():
         return read_text(path)

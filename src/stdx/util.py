@@ -4,6 +4,7 @@ import functools
 import hashlib
 import html
 import json
+import os
 import re
 import sys
 import time
@@ -56,9 +57,15 @@ def read_text(path):
 
 
 def write_text(path, text):
+    """Write text to path through a temporary file moved into place, so a stopped run leaves no partial file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def read_json(path):

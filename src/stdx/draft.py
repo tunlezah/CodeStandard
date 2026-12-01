@@ -52,7 +52,7 @@ def run_draft(ctx):
         for start in range(0, len(members), PACKET):
             packet = members[start : start + PACKET]
             written, todo = {}, packet
-            for _ in range(2):  # one retry for items the model skipped or got wrong
+            for attempt in range(2):  # one retry for items the model skipped or got wrong
                 if not todo:
                     break
                 blocks, code, meta, openings = [], {}, [], {}
@@ -71,7 +71,9 @@ def run_draft(ctx):
                     scope="all languages" if scope == "all" else scope,
                     items="\n".join(blocks),
                 )
-                raw = cached_complete(ctx, model, "draft", ctx.prompt("draft_system"), user, {"items": meta})
+                raw = cached_complete(
+                    ctx, model, "draft", ctx.prompt("draft_system"), user, {"items": meta}, attempt=attempt
+                )
                 if raw is None:
                     return {"waiting": 1}
                 parsed, bad = parse_draft(raw, code, openings)

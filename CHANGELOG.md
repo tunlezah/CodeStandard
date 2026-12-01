@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Call ids and cache keys now cover each question's wording and options and the model settings (mode, name,
+  temperature, `max_output_tokens`, `extra_body`). Rewording a question or switching models used to reuse the
+  old answers without a word. Every existing call id changes, so a workdir from an earlier version is re-asked.
+- Working files are written to a temporary name and moved into place, so a stopped run leaves no half-written
+  file. The draft retry is asked afresh; it used to be served the answer that had just been refused.
+- `stdx reask CALL_ID` forgets one stored answer so that `resume` asks it again.
 - `model.context_tokens` sets the model's window and `call.reasoning_tokens` an allowance for thinking. With a
   window set, `plan` builds and measures every observe prompt and stops with advice when one cannot fit together
   with its answer; the same check runs before each cluster, avoid and draft call, and cluster batches and the

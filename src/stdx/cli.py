@@ -4,6 +4,7 @@ import argparse
 import csv
 import getpass
 import random
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -161,6 +162,25 @@ def cmd_status(ctx, args):
 def cmd_approve(ctx, args):
     write_text(ctx.p(f"checkpoints/{args.checkpoint}.approved"), f"approved by {getpass.getuser()} at {now_iso()}\n")
     log(f"checkpoint {args.checkpoint} approved")
+    return 0
+
+
+def cmd_reask(ctx, args):
+    """Remove one stored model answer, so the next run asks that call again. Returns 0."""
+    call_id = args.call_id
+    if not re.fullmatch(r"(c|clusters|avoid|draft)-[0-9a-f]{12}", call_id):
+        raise SystemExit(
+            f"{call_id!r} is not a call id. Observe calls look like c-0123456789ab (see obs/calls_done.jsonl and "
+            "obs/rejects.jsonl); other stages use clusters-, avoid- or draft- with the file name under <stage>/raw/."
+        )
+    stage, key = call_id.split("-", 1)
+    stored = ctx.p(f"obs/raw/{call_id}.txt") if stage == "c" else ctx.p(f"{stage}/raw/{key}.txt")
+    found = [path for path in (stored, ctx.p(f"calls/out/{call_id}.txt")) if path.exists()]
+    if not found:
+        raise SystemExit(f"no stored answer for {call_id}; nothing to ask again. 'stdx status' shows what is answered.")
+    for path in found:
+        path.unlink()
+    log(f"reask: removed the stored answer for {call_id}; 'stdx resume' will ask it again")
     return 0
 
 
@@ -346,6 +366,8 @@ def build_parser():
     sub.add_parser("check", parents=[common], help="validate working files against the schemas")
     approve = sub.add_parser("approve", parents=[common], help="approve a checkpoint")
     approve.add_argument("checkpoint", choices=["A", "B", "C"])
+    reask = sub.add_parser("reask", parents=[common], help="forget one stored model answer so it is asked again")
+    reask.add_argument("call_id", help="for example c-0123456789ab")
     audit = sub.add_parser("audit-sample", parents=[common], help="write model answers to hand-check")
     audit.add_argument("-n", type=int, default=30)
     policy_init = sub.add_parser("policy-init", parents=[common], help="create pending owner-review rules from tallies")
@@ -384,6 +406,8 @@ def main(argv=None):
         return cmd_status(ctx, args)
     if args.command == "approve":
         return cmd_approve(ctx, args)
+    if args.command == "reask":
+        return cmd_reask(ctx, args)
     if args.command == "audit-sample":
         return cmd_audit_sample(ctx, args)
     if args.command == "policy-init":

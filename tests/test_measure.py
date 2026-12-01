@@ -1,12 +1,15 @@
 """Script measurement: glob matching, name classification, Python ast measures, masking, import cycles."""
 
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from stdx.inventory import file_role
 from stdx.lang_c import measure_c
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
-from stdx.util import glob_match, name_case, redact_secrets, window_chunks
+from stdx.util import glob_match, name_case, redact_secrets, window_chunks, write_text
 
 SOURCE = '''"""Module docstring."""
 import os
@@ -74,6 +77,16 @@ class UtilTest(unittest.TestCase):
         self.assertEqual(redact_secrets("export DB_PASSWORD=hunter22"), "export DB_PASSWORD=[REDACTED]")
         self.assertEqual(redact_secrets("Authorization: Bearer abc123def456"), "Authorization: [REDACTED]")
         self.assertEqual(redact_secrets("key = ghp_" + "a1" * 12), "key = [REDACTED]")
+
+    def test_an_interrupted_write_leaves_the_old_file_and_no_partial_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "answers.jsonl"
+            write_text(target, "old\n")
+            with mock.patch("stdx.util.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    write_text(target, "new and only half writ")
+            self.assertEqual(target.read_text(), "old\n")
+            self.assertEqual([path.name for path in Path(folder).iterdir()], ["answers.jsonl"])
 
     def test_window_chunks_cover_every_line_once(self):
         lines = ["x = 1"] * 50

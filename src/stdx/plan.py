@@ -9,7 +9,7 @@ from .config import PROMPT_OVERHEAD
 from .inventory import in_scope, load_inventories
 from .lang_python import chunk_python
 from .measure import is_script_measured
-from .model import check_fits
+from .model import check_fits, model_fingerprint
 from .prompts import render_observe
 from .util import (
     est_tokens,
@@ -191,18 +191,23 @@ def make_calls(ctx, units, round_):
     version = short_hash(
         *(ctx.prompt(n) for n in ("observe_system", "observe_user", "observe_closing_code", "observe_closing_doc"))
     )
+    asked_of = model_fingerprint(ctx.cfg)
     calls = []
     for (repo, lang, group), batch in make_batches(units, call_cfg):
         for lens in ctx.cfg["lenses"]:
             questions = questions_for(ctx, lang, group, lens, round_)
             step = call_cfg["max_questions"]
             for i in range(0, len(questions), step):
-                qids = [q["id"] for q in questions[i : i + step]]
+                asked = questions[i : i + step]
+                qids = [q["id"] for q in asked]
+                wording = short_hash(*(f"{q['question']}|{q['options']}|{q['absent']}" for q in asked))
                 unit_ids = [u["unit_id"] for u in batch]
                 calls.append(
                     {
                         "call_id": "c-"
-                        + short_hash("observe", round_, lens, ",".join(unit_ids), ",".join(qids), version),
+                        + short_hash(
+                            "observe", round_, lens, ",".join(unit_ids), ",".join(qids), version, wording, asked_of
+                        ),
                         "stage": "observe",
                         "round": round_,
                         "lens": lens,

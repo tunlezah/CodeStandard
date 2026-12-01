@@ -5,12 +5,15 @@ import io
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from stdx.cli import EXIT_CHECKPOINT, EXIT_MODEL_FAILURE, EXIT_WAITING, main
 from stdx.config import PACKAGE_DIR
 from stdx.evaluation import evaluate_cases, load_cases
+from stdx.mock import MockModel
 from stdx.stability import compare_runs
 from stdx.util import read_json, read_jsonl, read_text, write_json
 
@@ -137,6 +140,60 @@ class PipelineTest(unittest.TestCase):
         covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
+
+    def planned_calls(self):
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        return {tuple(c["qids"]): c["call_id"] for c in read_jsonl(self.work / "plan" / "calls.jsonl")}
+
+    def test_rewording_a_question_or_changing_the_model_plans_new_calls(self):
+        before = self.planned_calls()
+        bank = self.tmp / "questions.csv"
+        packaged = read_text(PACKAGE_DIR / "data" / "questions.csv")
+        bank.write_text(packaged.replace("How broad are catch blocks?", "How wide are catch blocks?"))
+        base = read_text(self.config)
+        Path(self.config).write_text(base + f'[paths]\nquestions = "{bank.as_posix()}"\n')
+        reworded = self.planned_calls()
+        changed = {qids for qids in before if before[qids] != reworded[qids]}
+        self.assertTrue(changed)
+        self.assertTrue(all("ERR-02" in qids for qids in changed))
+        # an answer from one model is never reused for another
+        Path(self.config).write_text(base + 'name = "another-model"\n')
+        other_model = self.planned_calls()
+        self.assertTrue(all(before[qids] != other_model[qids] for qids in before))
+
+    def test_reask_makes_resume_send_exactly_that_call_again(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        raw = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}
+        victim = sorted((self.work / "obs" / "raw").glob("c-*.txt"))[0]
+        self.assertEqual(self.run_cli("reask", victim.stem), 0)
+        self.assertFalse(victim.exists())
+        self.assertEqual(self.run_cli("resume", "--no-checkpoints"), 0)
+        after = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}
+        self.assertEqual({p for p in after if after[p] != raw.get(p)}, {victim})
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("reask", "../../etc/passwd")
+        self.assertIn("is not a call id", str(stop.exception))
+
+    def test_draft_retry_is_asked_afresh_not_served_the_refused_answer(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        shutil.rmtree(self.work / "draft")
+        prompts = []
+
+        def make_model(ctx):
+            real = MockModel(ctx)
+
+            def complete(system, user, meta):
+                prompts.append(user)
+                return "I would rather not." if len(prompts) == 1 else real.complete(system, user, meta)
+
+            return types.SimpleNamespace(complete=complete)
+
+        with mock.patch("stdx.draft.make_model", make_model):
+            self.assertEqual(self.run_cli("draft"), 0)
+        # the first packet was refused whole, so its retry is the same prompt: it must reach the model again
+        self.assertEqual(prompts[0], prompts[1])
+        self.assertFalse(any(rule["auto"] for rule in read_jsonl(self.work / "draft" / "rules.jsonl")))
 
     def set_window(self, context_tokens, max_output_tokens):
         Path(self.config).write_text(
