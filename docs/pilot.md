@@ -63,8 +63,9 @@ private repositories.
 - Mostly `unknown option`: the model is paraphrasing options. Shorten option names in the bank.
 - `unanswered` above zero after the retry: later units are being skipped. Lower `max_units`.
 
-The 5% and 27-of-30 thresholds, and the 10% stage stop in the config, are starting points. Adjust them
-once you have seen your model's behaviour.
+The 5% and 27-of-30 thresholds, and the two stage stops in the config (10% of answer lines rejected, 5% of
+asked questions left without a usable answer), are starting points. Adjust them once you have seen your
+model's behaviour.
 
 The demo model and demo repositories are test fixtures, not a pilot. Do not report their output as
 real-model accuracy. Record actual endpoint, repository commits, reject counts, audited verdicts, and

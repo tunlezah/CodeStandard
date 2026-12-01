@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A run no longer stops for good at the first unanswered question. `thresholds.stage_stop_unanswered_share`
+  (default 0.05) sets the share of asked question/unit pairs that may lack a usable answer, failed calls
+  included. Above it the stage exits 12; below it the run goes on and reports the count. Set it to 0 for the
+  old behaviour.
 - Credential masking in prompts and snippets covers literal values only: a quoted value or a token-like word
   given to a name such as `password` or `token`. It used to mask whatever followed such a name, so
   `secret = os.environ["KEY"]` and `token: str` reached the model as `[REDACTED]` and the evidence was lost.

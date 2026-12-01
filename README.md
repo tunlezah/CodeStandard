@@ -76,7 +76,8 @@ Options, accepted before or after the command: `--config`, `--workdir`, `--repo`
 `--fail-on-rejects`, `--export-report DIR`, `--no-checkpoints`, `--from-stage`, `--verbose`.
 
 Exit codes: 0 done, 1 conformance findings, 3 reject rate above the stage stop, 4 `check` found problems,
-10 waiting at a checkpoint, 11 waiting for answers in `files` mode, 12 failed or unanswered model calls.
+10 waiting at a checkpoint, 11 waiting for answers in `files` mode, 12 too many asked questions left without a
+usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls count).
 
 ## Where things are
 

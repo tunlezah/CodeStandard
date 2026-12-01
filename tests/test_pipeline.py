@@ -125,6 +125,27 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
 
+    def add_file_with_one_unanswerable_question(self):
+        """One unit whose NAM-06 answer is always refused, on the first attempt and on the retry."""
+        (self.tmp / "repos" / "alpha" / "src" / "alpha" / "odd.py").write_text(
+            "# MOCK NAM-06=not_an_option\nvalue_total = 1\n"
+        )
+
+    def test_a_few_unanswered_questions_do_not_stop_the_run(self):
+        self.add_file_with_one_unanswerable_question()
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        self.assertTrue((self.work / "out" / "CODING_STANDARD.md").exists())
+        missing = {tuple(pair) for row in read_jsonl(self.work / "obs" / "calls_done.jsonl") for pair in row["missing"]}
+        covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
+        self.assertEqual([qid for _, qid in missing - covered], ["NAM-06"])
+
+    def test_unanswered_questions_above_the_stage_stop_end_the_run(self):
+        self.add_file_with_one_unanswerable_question()
+        strict = read_text(self.config).replace("[thresholds]\n", "[thresholds]\nstage_stop_unanswered_share = 0\n")
+        Path(self.config).write_text(strict)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), EXIT_MODEL_FAILURE)
+        self.assertFalse((self.work / "tallies").exists())
+
     def test_mock_answers_from_the_prompt_text_so_a_broken_prompt_fails(self):
         prompts = self.tmp / "prompts"
         shutil.copytree(PACKAGE_DIR / "prompts", prompts)

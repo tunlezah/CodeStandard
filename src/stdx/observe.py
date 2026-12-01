@@ -131,10 +131,25 @@ def add_retries(ctx, round_):
     return len(new)
 
 
+def asked_pairs(ctx, round_, failed):
+    """Return the (unit id, question id) pairs this round has put to the model so far.
+
+    A first-attempt call counts once it has an answer on file or has failed in this run. Retries
+    ask a subset of their parent's pairs, so they add nothing.
+    """
+    _, _, calls = _load(ctx)
+    sent = [
+        c for c in calls
+        if c["round"] == round_ and not c["parent"] and (raw_path(ctx, c).exists() or c["call_id"] in failed)
+    ]
+    return {(unit_id, qid) for c in sent for unit_id in c["units"] for qid in c["qids"]}
+
+
 def run_observe(ctx, round_, limit=None, dry_run=False):
     """Run all pending calls of one round, validate, and retry incomplete calls once."""
     model = make_model(ctx)
     summary = {"round": round_, "called": 0, "errors": 0, "waiting": 0}
+    failed = set()
     for _ in range(ctx.cfg["call"]["retries"] + 1):
         units, questions, calls = _load(ctx)
         pending = [c for c in calls if c["round"] == round_ and not raw_path(ctx, c).exists()]
@@ -174,9 +189,11 @@ def run_observe(ctx, round_, limit=None, dry_run=False):
 
         workers = max(1, ctx.cfg["model"]["concurrency"])
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            for outcome in pool.map(work, pending):
+            for call, outcome in zip(pending, pool.map(work, pending)):
                 key = {"called": "called", "error": "errors", "waiting": "waiting"}[outcome]
                 summary[key] += 1
+                if outcome == "error":
+                    failed.add(call["call_id"])
         rebuild(ctx)
         if summary["waiting"] or not add_retries(ctx, round_) or limit is not None:
             break
@@ -184,11 +201,15 @@ def run_observe(ctx, round_, limit=None, dry_run=False):
     accepted = sum(d["accepted"] for d in done)
     rejected = sum(d["rejected"] for d in done)
     covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(ctx.p("obs/answers.jsonl"))}
+    asked = asked_pairs(ctx, round_, failed)
+    unanswered = len(asked - covered)
     summary.update(
         accepted=accepted,
         rejected=rejected,
         reject_rate=round(rejected / (accepted + rejected), 4) if accepted + rejected else 0.0,
-        unanswered=len({(u, q) for d in done for u, q in d["missing"]} - covered),
+        asked=len(asked),
+        unanswered=unanswered,
+        unanswered_share=round(unanswered / len(asked), 4) if asked else 0.0,
     )
     log(
         f"observe round {round_}: {summary['called']} calls sent, {accepted} lines accepted, "

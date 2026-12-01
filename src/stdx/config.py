@@ -74,6 +74,7 @@ DEFAULTS = {
         "promote_min_repos": 2,
         "rare_max_files": 3,
         "stage_stop_reject_rate": 0.10,
+        "stage_stop_unanswered_share": 0.05,
         "stable_share": 0.90,
     },
     "weighting": "per_repo",
@@ -180,7 +181,7 @@ def validate_config(cfg, path):
             errors.append(f"unknown lens {lens!r}")
     for key in (
         "repo_follows", "consensus_repos", "majority_repos", "stage_stop_reject_rate", "stable_share",
-        "min_evidence_share",
+        "min_evidence_share", "stage_stop_unanswered_share",
     ):
         if not 0 <= cfg["thresholds"][key] <= 1:
             errors.append(f"thresholds.{key} must be between 0 and 1")

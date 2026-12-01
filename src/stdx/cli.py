@@ -90,12 +90,19 @@ def stage_exit(ctx, stage, summary, args):
             f"{ctx.p('calls/out')} under the same file name, then run the stage again."
         )
         return EXIT_WAITING
-    if stage.startswith("observe") and (summary.get("errors", 0) or summary.get("unanswered", 0)):
-        log(
-            f"{stage}: {summary.get('errors', 0)} failed calls and {summary.get('unanswered', 0)} "
-            "unanswered question/unit pairs remain; fix the endpoint or retry before trusting this run."
+    if stage.startswith("observe") and summary.get("unanswered", 0):
+        share, stop = summary["unanswered_share"], ctx.cfg["thresholds"]["stage_stop_unanswered_share"]
+        gap = (
+            f"{stage}: {summary['unanswered']} of {summary['asked']} asked question/unit pairs have no usable "
+            f"answer ({share:.1%}); {summary.get('errors', 0)} calls failed."
         )
-        return EXIT_MODEL_FAILURE
+        if share > stop:
+            log(
+                f"{gap} That is above the {stop:.0%} stage stop. Fix the endpoint or lower call.max_units, "
+                "then run 'stdx resume'; it sends failed calls again."
+            )
+            return EXIT_MODEL_FAILURE
+        log(f"{gap} That is within the {stop:.0%} stage stop, so the run goes on; run_report.md counts them.")
     limit = ctx.cfg["thresholds"]["stage_stop_reject_rate"]
     if stage.startswith("observe") and summary.get("reject_rate", 0) > limit:
         log(

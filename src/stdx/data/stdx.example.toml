@@ -63,6 +63,7 @@ promote_min_files = 5
 promote_min_repos = 2
 rare_max_files = 3
 stage_stop_reject_rate = 0.10
+stage_stop_unanswered_share = 0.05 # stop when more than this share of asked questions has no usable answer
 stable_share = 0.90
 
 # DECIDE 4: who drives. http = this script calls the model. files = an agent CLI answers prompt files.
