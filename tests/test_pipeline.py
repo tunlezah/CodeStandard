@@ -48,6 +48,10 @@ class PipelineTest(unittest.TestCase):
         # a rule in a contributor doc that the code contradicts
         self.assertIn("gamma/CONTRIBUTING.md:3", standard)
         tallies = read_json(self.work / "tallies" / "tallies.json")
+        # architecture questions are answered from one outline per repo, and that is enough for a vote
+        arc01 = tallies["languages"]["all"]["ARC-01"]
+        self.assertEqual((arc01["standing"], arc01["repos_with_vote"]), ("consensus", 3))
+        self.assertIn("#### ARC-01", standard)
         nam01 = tallies["languages"]["python"]["NAM-01"]
         self.assertEqual((nam01["standing"], nam01["winner"], nam01["sources"]), ("majority", "snake_case", ["script"]))
         self.assertEqual(self.run_cli("check"), 0)

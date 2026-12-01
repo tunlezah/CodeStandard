@@ -183,6 +183,8 @@ def run_tally(ctx):
         repo_lists = {repo: [sorted(options) for options in files.values()] for repo, files in view.items()}
         outline = q["applies_to"] == "outline"
         min_units = 1 if outline else th["min_evidence_units"]
+        # a repo has exactly one outline, so one unit is all the evidence it can give on those questions
+        min_files = 1 if outline else th["min_files_per_repo"]
         voters = len(production) if lang == "all" else len(can_vote[lang])
         min_repos = min(2, voters)
         standing, winner, per_repo = team_standing(
@@ -191,7 +193,7 @@ def run_tally(ctx):
             min_units,
             min_repos,
             total_repos=voters,
-            min_files_per_repo=th["min_files_per_repo"],
+            min_files_per_repo=min_files,
         )
         pooled = summarise([options for lists in repo_lists.values() for options in lists], th["repo_follows"])
         asked_files = set()
@@ -226,7 +228,7 @@ def run_tally(ctx):
             "per_repo": per_repo,
             "repos_with_evidence": len(per_repo),
             "production_repos": voters,
-            "repos_with_vote": sum(1 for r in per_repo.values() if r["files"] >= th["min_files_per_repo"]),
+            "repos_with_vote": sum(1 for r in per_repo.values() if r["files"] >= min_files),
             "files_with_evidence": pooled["files"],
             "files_asked": len(asked_files),
             "evidence_share": round(evidence_share, 3),
@@ -263,7 +265,7 @@ def run_tally(ctx):
                 (standing, winner),
                 f"{ctx.cfg['seed']}:{lang}:{qid}",
                 total_repos=voters,
-                min_files_per_repo=th["min_files_per_repo"],
+                min_files_per_repo=min_files,
             )
             entry["evidence"] = _evidence(ctx, view, winner)
             for repo, summary in sorted(per_repo.items()):

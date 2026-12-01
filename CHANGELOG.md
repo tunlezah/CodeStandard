@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Architecture questions can reach a standing again. Each repo has one outline, but a repo needed three files
+  before its vote counted, so every `ARC` question was `insufficient` whatever the answers were.
 - Standings are counted over the production repos that contain the language (at least `min_files_per_repo`
   in-scope files), not over every production repo in the run. A C-only repo used to cap every Python rule at
   `majority`, and a language found in one repo was always `insufficient`; such a language now yields rules
