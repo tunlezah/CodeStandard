@@ -204,6 +204,12 @@ def parse_avoid_blocks(raw):
 
 def pattern_problem(pattern, example):
     """Why a search pattern cannot be trusted, or None if it passes its self-test."""
+    if len(pattern) > 256:
+        return "pattern exceeds 256 characters"
+    if re.search(r"\([^)]*[+*][^)]*\)[+*{]", pattern) or re.search(r"\([^)]*\|[^)]*\)[+*{]", pattern):
+        return "nested or ambiguous repetition is blocked to limit regex runtime"
+    if re.search(r"(?:\.\*|\.\+){2,}", pattern):
+        return "repeated unbounded wildcards are blocked to limit regex runtime"
     try:
         regex = re.compile(pattern)
     except re.error as error:

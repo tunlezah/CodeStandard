@@ -164,6 +164,8 @@ def inventory_repo(cfg, repo):
         if cfg["recency_months"]:
             head_time = int(git(root, "log", "-1", "--format=%ct").strip())
             cutoff = head_time - int(cfg["recency_months"] * 30.44 * 86400)
+    elif repo.get("commit"):
+        raise SystemExit(f"repo {repo['name']}: a commit is pinned but {root} is not a git checkout")
     paths = _list_paths(root)
     info["tooling"], info["ci_files"] = _tooling(root, paths)
     for rel in sorted(paths):
@@ -205,7 +207,9 @@ def inventory_repo(cfg, repo):
                 lines = text.splitlines()
                 entry["lines"], entry["tokens"] = len(lines), est_tokens(text)
                 head_text = "\n".join(lines[:5]).lower()
-                if any(mark in head_text for mark in GENERATED_MARKS):
+                if lines and lines[0].strip() == "version https://git-lfs.github.com/spec/v1":
+                    entry["status"] = "excluded:lfs"
+                elif any(mark in head_text for mark in GENERATED_MARKS):
                     entry["status"] = "excluded:generated"
                 elif lines and (max(map(len, lines)) > 2000 or len(text) / len(lines) > 300):
                     entry["status"] = "excluded:minified"
