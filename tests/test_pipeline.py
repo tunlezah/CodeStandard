@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx.cli import EXIT_CHECKPOINT, EXIT_WAITING, main
+from stdx.cli import EXIT_CHECKPOINT, EXIT_MODEL_FAILURE, EXIT_WAITING, main
+from stdx.config import PACKAGE_DIR
 from stdx.evaluation import evaluate_cases, load_cases
 from stdx.stability import compare_runs
 from stdx.util import read_json, read_jsonl, read_text, write_json
@@ -123,6 +124,16 @@ class PipelineTest(unittest.TestCase):
         covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
+
+    def test_mock_answers_from_the_prompt_text_so_a_broken_prompt_fails(self):
+        prompts = self.tmp / "prompts"
+        shutil.copytree(PACKAGE_DIR / "prompts", prompts)
+        (prompts / "observe_user.txt").write_text("Describe the code.\n")
+        Path(self.config).write_text(read_text(self.config) + f'\n[paths]\nprompts_dir = "{prompts.as_posix()}"\n')
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        self.assertEqual(self.run_cli("observe-r1"), EXIT_MODEL_FAILURE)
+        self.assertEqual(list((self.work / "obs" / "raw").glob("*.txt")), [])
 
     def test_policy_needs_an_owner_decision_before_anything_blocks(self):
         self.run_cli("run-all", "--no-checkpoints")

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The mock model builds its observe answers from the prompt text alone. It used to be handed the parsed lines and
+  questions, so a prompt the validator disagreed with still passed every test.
 - Prompts show source lines as written. They were HTML-escaped (`out-&gt;len`, `&quot;text&quot;`) while answers were
   checked against the unescaped line, so a correct answer with an anchor copied from the prompt was refused. Answers
   are now checked against exactly the text shown. Only credentials are masked and a literal data tag is made inert.
