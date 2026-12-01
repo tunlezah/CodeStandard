@@ -8,7 +8,19 @@ import time
 import tomllib
 from pathlib import Path
 
-from .util import any_glob, est_tokens, log, now_iso, read_json, sha256_bytes, write_json
+from .util import (
+    MAX_BYTES,
+    any_glob,
+    est_tokens,
+    log,
+    now_iso,
+    read_json,
+    regular_files,
+    repo_file,
+    safe_read_text,
+    sha256_bytes,
+    write_json,
+)
 
 LANGS = {
     ".py": "python",
@@ -63,7 +75,6 @@ TOOL_FILES = {
 }
 PYPROJECT_TOOLS = ("black", "ruff", "isort", "mypy", "pylint", "flake8", "pytest", "bandit")
 CI_NAMES = (".gitlab-ci.yml", "Jenkinsfile", ".pre-commit-config.yaml")
-MAX_BYTES = 1_000_000
 # A repo's own .git/config can name programs that git runs: a file system monitor, hooks, a signature
 # checker. These settings switch each of them off for every git command stdx runs.
 GIT_SAFE = (
@@ -151,7 +162,7 @@ def file_role(path, lang):
 def _list_paths(root):
     if is_git(root):
         return [p for p in git(root, "ls-files", "-z").split("\0") if p]
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+    return regular_files(root)
 
 
 def _tooling(root, paths):
@@ -167,8 +178,8 @@ def _tooling(root, paths):
             found.setdefault(TOOL_FILES[name], rel)
         elif name == "pyproject.toml":
             try:
-                tools = tomllib.loads((root / rel).read_text(encoding="utf-8")).get("tool", {})
-            except (tomllib.TOMLDecodeError, OSError):
+                tools = tomllib.loads(safe_read_text(root, rel) or "").get("tool", {})
+            except tomllib.TOMLDecodeError:
                 tools = {}
             for tool in PYPROJECT_TOOLS:
                 if tool in tools:
@@ -176,10 +187,7 @@ def _tooling(root, paths):
     ci_files = [p for p in paths if p.rsplit("/", 1)[-1] in CI_NAMES or p.startswith(".github/workflows/")]
     ci_text = ""
     for rel in ci_files:
-        try:
-            ci_text += (root / rel).read_text(encoding="utf-8", errors="replace").lower()
-        except OSError:
-            pass
+        ci_text += (safe_read_text(root, rel) or "").lower()
     return [
         {"tool": tool, "config": rel, "level": "in_ci" if tool in ci_text else "configured"}
         for tool, rel in sorted(found.items())
@@ -199,6 +207,7 @@ def inventory_repo(cfg, repo):
         "generated_at": now_iso(),
         "files": [],
         "skipped_other": 0,
+        "skipped_links": 0,
     }
     changes, cutoff = {}, None
     if is_git(root):
@@ -225,9 +234,11 @@ def inventory_repo(cfg, repo):
     paths = _list_paths(root)
     info["tooling"], info["ci_files"] = _tooling(root, paths)
     for rel in sorted(paths):
-        full = root / rel
-        if full.is_symlink() or not full.is_file():
-            continue  # policy: symlinks and submodule links are not followed
+        full = repo_file(root, rel)
+        if full is None:
+            # policy: symbolic links and submodule links are never followed or read
+            info["skipped_links"] += (root / rel).is_symlink()
+            continue
         name = rel.rsplit("/", 1)[-1]
         ext = Path(name).suffix.lower()
         lang = LANGS.get(ext)
@@ -284,7 +295,11 @@ def run_inventory(ctx, only_repo=None):
         write_json(ctx.p(f"inventory/{repo['name']}.json"), info)
         in_scope = sum(1 for f in info["files"] if f["status"] == "in")
         summary[repo["name"]] = {"files": len(info["files"]), "in_scope": in_scope, "commit": info["commit"][:12]}
-        log(f"inventory {repo['name']}: {in_scope} of {len(info['files'])} files in scope at {info['commit'][:12]}")
+        links = f"; {info['skipped_links']} symbolic links not followed" if info["skipped_links"] else ""
+        log(
+            f"inventory {repo['name']}: {in_scope} of {len(info['files'])} files in scope at "
+            f"{info['commit'][:12]}{links}"
+        )
     return summary
 
 

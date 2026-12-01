@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Only regular files inside a repo are read. A symbolic link is never followed or read: not a linked file, not a
+  linked directory, not a link in the middle of a path. A requirements file linked to a file outside the repo
+  used to be read and quoted. Each inventory counts the links in `skipped_links` and Checkpoint A lists them.
+  `stdx conform` follows the same rule.
+- Evidence lines are masked where they are stored, so a credential in an example line no longer reaches
+  `tallies.json` or the draft prompt unmasked.
 - Git is run so that a repo's own `.git/config` cannot start a program: the file system monitor, hooks and
   signature checks are switched off for every command, with a timeout. A dirty tree is found by hashing files
   against `git ls-tree`, not with `git status`, which runs the repo's content filters. A git failure stops the

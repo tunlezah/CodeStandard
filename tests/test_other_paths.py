@@ -11,12 +11,13 @@ from unittest.mock import Mock
 
 from stdx.avoid import propose
 from stdx.cli import main
+from stdx.policy import conform
 from stdx.cluster import note_batches
 from stdx.config import Ctx, load_config
 from stdx.model import HttpModel, completion_text
 from stdx.parse import parse_observe, weak_anchor
 from stdx.prompts import render_units
-from stdx.util import read_json, read_jsonl, read_text
+from stdx.util import read_json, read_jsonl, read_text, safe_read_text
 
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
 
@@ -138,6 +139,56 @@ class HttpModelTest(Tmp):
         with self.assertRaises(SystemExit) as stop:
             load_config(config)
         self.assertIn("model.extra_body", str(stop.exception))
+
+
+class LinkTest(Tmp):
+    def setUp(self):
+        super().setUp()
+        outside = self.tmp / "outside"
+        (outside / "private").mkdir(parents=True)
+        (outside / "creds.txt").write_text("TOP-SECRET-OUTSIDE==9.9\n")
+        (outside / "private" / "stolenCode.py").write_text("def stolenFunction():\n    return 1\n")
+        self.repo = self.tmp / "repo"
+        (self.repo / "src").mkdir(parents=True)
+        for name in ("one", "two", "three"):
+            (self.repo / "src" / f"{name}.py").write_text(f"def load_{name}():\n    return 1\n")
+        (self.repo / "requirements.txt").write_text("requests==2.31.0\n")
+        (self.repo / "requirements-dev.txt").symlink_to(outside / "creds.txt")
+        (self.repo / "linked").symlink_to(outside / "private", target_is_directory=True)
+        (self.repo / "src" / "endless.py").symlink_to("/dev/zero")
+        self.config = self.tmp / "stdx.toml"
+        self.config.write_text(
+            'min_files_per_language = 1\nrecency_months = 0\n[[repos]]\nname = "a"\npath = "repo"\n'
+            '[model]\nmode = "mock"\n'
+        )
+
+    def test_links_are_skipped_and_counted_and_nothing_outside_the_repo_is_read(self):
+        self.assertEqual(main(["--config", str(self.config), "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        inventory = read_json(work / "inventory" / "a.json")
+        self.assertEqual(inventory["skipped_links"], 3)
+        self.assertEqual(sorted(f["path"] for f in inventory["files"]), ["src/one.py", "src/three.py", "src/two.py"])
+        everything = "".join(read_text(p) for p in work.rglob("*") if p.is_file())
+        self.assertNotIn("TOP-SECRET-OUTSIDE", everything)
+        self.assertNotIn("stolenFunction", everything)
+        self.assertIn("Symbolic links are never followed or read. Skipped: a (3).", everything)
+
+    def test_a_link_in_any_part_of_a_path_is_refused(self):
+        self.assertIsNone(safe_read_text(self.repo, "requirements-dev.txt"))
+        self.assertIsNone(safe_read_text(self.repo, "linked/stolenCode.py"))
+        self.assertIsNone(safe_read_text(self.repo, "../outside/creds.txt"))
+        self.assertIsNone(safe_read_text(self.repo, "src"))
+        self.assertEqual(safe_read_text(self.repo, "requirements.txt"), "requests==2.31.0\n")
+        self.assertIsNone(safe_read_text(self.repo, "requirements.txt", limit=5))
+
+    def test_conform_does_not_follow_a_linked_directory(self):
+        rule = {
+            "id": "python:NAM-01", "decision": "accept", "owner": "lead", "rationale": "PEP 8", "strength": "must",
+            "statement": "Use snake_case.", "applicability": {"languages": ["python"], "roles": [], "areas": []},
+            "exceptions": [], "evidence": [],
+            "enforcement": {"type": "check", "check": "python_function_snake_case"},
+        }
+        self.assertEqual(conform({"format_version": 1, "rules": [rule]}, self.repo), ([], []))
 
 
 class ConfigTest(Tmp):

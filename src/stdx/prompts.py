@@ -4,21 +4,26 @@ import re
 from pathlib import Path
 
 from .config import LENS_NAMES
-from .util import fill, read_text, redact_secrets
+from .util import fill, read_text, redact_secrets, safe_read_text
 
 DATA_TAG = re.compile(r"<(/?)unit-data")
 _line_cache = {}
 
 
 def file_lines(ctx, repo, path):
-    """All lines of a repo file (or of the repo's outline), cached for the run."""
-    if path == "@outline":
-        source = ctx.p(f"plan/outline/{repo}.txt")
-    else:
-        source = Path(ctx.repo(repo)["path"]) / path
+    """All lines of a repo file (or of the repo's outline), cached for the run.
+
+    A path that may not be read, such as a symbolic link, has no lines.
+    """
+    outline = path == "@outline"
+    source = ctx.p(f"plan/outline/{repo}.txt") if outline else Path(ctx.repo(repo)["path"]) / path
     key = str(source)
     if key not in _line_cache:
-        _line_cache[key] = read_text(source).splitlines() if source.exists() else []
+        if outline:
+            text = read_text(source) if source.exists() else ""
+        else:
+            text = safe_read_text(ctx.repo(repo)["path"], path) or ""
+        _line_cache[key] = text.splitlines()
     return _line_cache[key]
 
 

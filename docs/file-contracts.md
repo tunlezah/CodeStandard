@@ -48,6 +48,10 @@ run seed, but its accuracy is a reviewed sample estimate, not proof of policy co
 Inventory status includes `excluded:lfs` for Git LFS pointer files; the pointer text is not inspected as
 source evidence.
 
+Only regular files inside a repo are read. A symbolic link is never followed or read, whether it is a file,
+a directory or one part of a longer path, and neither is anything that is not a regular file. Each
+inventory counts the links it skipped in `skipped_links`, and Checkpoint A lists the repos that have any.
+
 A model answer about a Python unit carries `anchor_in`: `code` when its anchor is still on the cited line
 after comments and strings are blanked, `comment_or_string` when the answer rests on what a comment or a
 string says. It is empty for other languages and for answers without a line. Each `tallies/tallies.json`

@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 
 from .prompts import file_lines
 from .inventory import load_inventories
-from .util import csv_safe, log, now_iso, read_json, read_jsonl, read_text, write_json
+from .util import csv_safe, log, now_iso, read_json, read_jsonl, read_text, redact_secrets, write_json
 
 RULE_STANDINGS = ("consensus", "majority", "decided")
 
@@ -134,7 +134,7 @@ def _evidence(ctx, view, winner, limit=3):
                         "repo": repo,
                         "path": path,
                         "line": answer["line"],
-                        "text": text.rstrip()[:200],
+                        "text": redact_secrets(text.rstrip()[:200]),
                         "source": answer["source"],
                     }
                 )

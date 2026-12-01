@@ -16,6 +16,7 @@ from .util import (
     log,
     read_jsonl,
     read_text,
+    safe_read_text,
     sha256_file,
     short_hash,
     window_chunks,
@@ -93,7 +94,7 @@ def units_for_file(ctx, inv, f, round2):
 
     if f["tokens"] <= call["max_unit_tokens"]:
         return [unit(1, f["lines"], 0, f["tokens"])]
-    text = read_text(Path(inv["path"]) / f["path"])
+    text = safe_read_text(inv["path"], f["path"]) or ""
     lines = text.splitlines()
     if f["lang"] == "python":
         header_end, spans = chunk_python(text, call["max_unit_tokens"])
@@ -258,6 +259,9 @@ def write_checkpoint_a(ctx, inventories, languages, sampled, units, calls, large
             f"| {inv['repo']} | {inv['tier']} | {inv['commit'][:12]} | {'yes' if inv['dirty'] else 'no'} | "
             f"{len(in_scope(inv))} | {reason_text} |"
         )
+    links = [f"{inv['repo']} ({inv['skipped_links']})" for inv in inventories if inv.get("skipped_links")]
+    if links:
+        lines += ["", "Symbolic links are never followed or read. Skipped: " + ", ".join(links) + "."]
     lines += ["", f"Languages covered: {', '.join(languages) or 'none'}.", ""]
     skipped = Counter(
         f["lang"] for inv in inventories for f in in_scope(inv) if f["lang"] not in languages and f["lang"] != "doc"

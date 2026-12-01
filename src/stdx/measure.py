@@ -8,7 +8,7 @@ from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
 from .lang_c import MEASURED as C_MEASURED, measure_c
 from .lang_python import import_graph, measure_python
-from .util import est_tokens, log, name_case, percentile, read_text, write_json, write_jsonl, write_text
+from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
 
 # questions answered by script for every language
 MEASURED_ALL = {"NAM-05", "TST-01"}
@@ -63,8 +63,11 @@ def pinning_answers(root):
     """DEP-05 from requirements*.txt at the repo root: exact, range or unpinned."""
     out = []
     for req in sorted(Path(root).glob("requirements*.txt")):
+        text = safe_read_text(root, req.name)
+        if text is None:
+            continue  # a link, or not a regular file: never read
         seen = Counter()
-        for number, line in enumerate(read_text(req).splitlines(), 1):
+        for number, line in enumerate(text.splitlines(), 1):
             spec = line.split("#")[0].strip()
             if not spec or spec.startswith("-"):
                 continue
@@ -135,7 +138,7 @@ def measure_repo(ctx, inv):
         )
 
     for f in code:
-        text = read_text(root / f["path"])
+        text = safe_read_text(root, f["path"]) or ""
         lines = text.splitlines()
         one = file_stats(lines, f["lang"])
         agg = stats[f["lang"]]

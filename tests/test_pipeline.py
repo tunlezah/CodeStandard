@@ -71,6 +71,14 @@ class PipelineTest(unittest.TestCase):
         manifest = read_json(self.work / "out" / "manifest.json")
         self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
 
+    def test_a_credential_in_an_example_line_is_masked_everywhere_it_is_written(self):
+        (self.tmp / "repos" / "alpha" / "src" / "alpha" / "aaa_keys.py").write_text('API_TOKEN = "abc123"\n')
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertIn('API_TOKEN = "[REDACTED]"', standard)
+        written = "".join(read_text(p) for p in self.work.rglob("*") if p.is_file())
+        self.assertNotIn("abc123", written)
+
     def test_resume_repeats_no_model_call_and_gives_the_same_result(self):
         self.run_cli("run-all", "--no-checkpoints")
         raw = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}

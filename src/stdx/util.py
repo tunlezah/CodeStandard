@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 VERBOSE = False
+MAX_BYTES = 1_000_000  # larger files are never read as evidence
 SECRET_NAME = r"(?<![A-Za-z0-9])(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)\b"
 # a quoted value: API_TOKEN = "abc", {"password": "abc"}, headers["Authorization"] = "Bearer abc"
 QUOTED_SECRET = re.compile(r"(?i)(" + SECRET_NAME + r"[\"']?\]?\s*[:=]\s*)([\"'])(?:Bearer\s+)?[^\"'\s]+\2")
@@ -54,6 +55,44 @@ def est_tokens(text):
 
 def read_text(path):
     return Path(path).read_text(encoding="utf-8", errors="replace")
+
+
+def repo_file(root, relative):
+    """Return the path of a regular file inside root, or None when it must not be read.
+
+    Refused: a path that leaves root, a symbolic link in any part of the path, and anything that
+    is not a regular file. A link can point at a file outside the repo or at a device.
+    """
+    current = Path(root)
+    for part in Path(relative).parts:
+        if part in ("..", os.sep) or Path(part).is_absolute():
+            return None
+        current = current / part
+        if current.is_symlink():
+            return None
+    return current if current.is_file() else None
+
+
+def safe_read_text(root, relative, limit=MAX_BYTES):
+    """Return the text of a regular file inside root, or None when it is refused or larger than limit."""
+    path = repo_file(root, relative)
+    if path is None or path.stat().st_size > limit:
+        return None
+    return read_text(path)
+
+
+def regular_files(root):
+    """Return the posix paths, relative to root, of the files under it, without following any link.
+
+    Links are listed too, so that a caller can count them; the directories they point at are not entered.
+    """
+    out = []
+    for folder, dirs, files in os.walk(root, followlinks=False):
+        here = Path(folder)
+        links = [name for name in dirs if (here / name).is_symlink()]
+        dirs[:] = [name for name in dirs if name not in links and name != ".git"]
+        out += [(here / name).relative_to(root).as_posix() for name in files + links]
+    return sorted(out)
 
 
 def write_text(path, text):
