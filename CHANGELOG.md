@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The avoid stage no longer asks the model to propose constructs for a language with no settled practice and
+  no declared rule. The prompt says to judge only from those lists, so with both empty any answer was a guess.
 - Questions promoted from notes count the files they were asked about. The count looked at round 1 only, so it
   was always 0 ("3 of 0 asked files") and `min_evidence_share` never applied to them: a practice seen in a
   handful of files could be stated as a rule. A promoted practice now needs the same share of evidence as

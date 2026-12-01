@@ -7,7 +7,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import Mock
 
+from stdx.avoid import propose
 from stdx.cli import main
 from stdx.config import Ctx, load_config
 from stdx.model import HttpModel
@@ -126,6 +128,18 @@ class OtherLanguageTest(Tmp):
         outline = read_text(work / "plan" / "outline" / "one.txt")
         self.assertIn("struct reading", outline)
         self.assertIn('"common.h"', outline)
+
+    def test_avoid_asks_the_model_nothing_when_there_is_nothing_to_judge_from(self):
+        config = self.tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "a"\npath = "."\n[model]\nmode = "mock"\n')
+        ctx = Ctx(load_config(config), self.tmp / "work")
+        model = Mock()
+        self.assertEqual(propose(ctx, model, "c", {"languages": {}}, [], ["unbounded string copies"]), [])
+        model.complete.assert_not_called()
+        # one declared rule is enough of a basis to ask
+        model.complete.return_value = "NONE"
+        self.assertEqual(propose(ctx, model, "c", {"languages": {}}, ["Do not use goto"], []), [])
+        model.complete.assert_called_once()
 
     def test_a_repo_without_a_language_does_not_lower_that_languages_standing(self):
         shutil.copytree(DEMO / "repos", self.tmp / "repos")

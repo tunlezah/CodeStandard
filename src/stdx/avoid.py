@@ -50,6 +50,9 @@ def propose(ctx, model, lang, tallies, declared, existing):
         for e in entries.values()
         if e["standing"] in ("consensus", "majority", "decided")
     ]
+    if not practices and not declared:
+        log(f"avoid: nothing measured or declared for {lang}, so the model is not asked to propose anything")
+        return []
     user = fill(
         ctx.prompt("avoid_user"),
         lang=lang,
