@@ -2,6 +2,7 @@
 
 import copy
 import csv
+import difflib
 import json
 import re
 import tomllib
@@ -106,6 +107,31 @@ ENUMS = {
 }
 TIERS = {"production", "research", "excluded"}
 MODEL_MODES = {"http", "mock", "files"}
+REPO_KEYS = {"name", "path", "commit", "tier"}
+# tables whose keys the user chooses
+FREE_TABLES = {"areas", "model.extra_body"}
+# settings with a whole-number default that may also be given as a fraction
+FRACTION_OK = {"recency_months", "call.temperature"}
+# the smallest value each count may take
+MINIMUM = {
+    "min_files_per_language": 1,
+    "recency_months": 0,
+    "sample.files_per_repo_per_language": 1,
+    "sample.min_per_area": 0,
+    "sample.max_chunks_per_file": 1,
+    "call.code_tokens": 1,
+    "call.max_units": 1,
+    "call.max_unit_tokens": 1,
+    "call.max_questions": 1,
+    "call.max_notes_per_unit": 0,
+    "call.temperature": 0,
+    "call.retries": 0,
+    "thresholds.promote_min_files": 1,
+    "thresholds.promote_min_repos": 1,
+    "thresholds.rare_max_files": 0,
+    "model.concurrency": 1,
+    "model.timeout_s": 1,
+}
 
 
 def _merge(base, extra):
@@ -115,6 +141,40 @@ def _merge(base, extra):
         else:
             base[key] = value
     return base
+
+
+def _kind(value):
+    """Return the name of a setting's kind, as used in messages: table, list, text, yes/no or number."""
+    for kind, name in ((dict, "table"), (list, "list"), (str, "text"), (bool, "true or false")):
+        if isinstance(value, kind):
+            return name
+    return "number"
+
+
+def structure_problems(raw, defaults, prefix=""):
+    """Return messages for settings that are unknown or of the wrong kind, each naming its key.
+
+    A misspelt key used to be merged in and ignored, so the run went on with the default.
+    """
+    problems = []
+    for key, value in raw.items():
+        name = prefix + key
+        if key not in defaults:
+            close = difflib.get_close_matches(key, defaults, n=1)
+            hint = f"; did you mean {prefix}{close[0]}?" if close else ""
+            problems.append(f"{name} is not a known setting{hint}")
+        elif name == "repos":
+            for repo in value if isinstance(value, list) else []:
+                extra = sorted(set(repo) - REPO_KEYS) if isinstance(repo, dict) else []
+                problems += [f"repos entry {repo.get('name', '?')!r}: {k} is not a known setting" for k in extra]
+        elif _kind(value) != _kind(defaults[key]):
+            problems.append(f"{name} must be a {_kind(defaults[key])}, not a {_kind(value)}")
+        elif isinstance(value, dict) and name not in FREE_TABLES:
+            problems += structure_problems(value, defaults[key], name + ".")
+        elif _kind(value) == "number" and isinstance(defaults[key], int) and not isinstance(value, int):
+            if name not in FRACTION_OK:
+                problems.append(f"{name} must be a whole number")
+    return problems
 
 
 def load_config(path):
@@ -128,6 +188,9 @@ def load_config(path):
         raw = json.loads(read_text(path))
     else:
         raise SystemExit(f"unsupported config type: {path.suffix}; use TOML or JSON (standard library only)")
+    problems = structure_problems(raw, DEFAULTS)
+    if problems:
+        raise SystemExit(f"config errors in {path}:\n  " + "\n  ".join(problems))
     cfg = _merge(copy.deepcopy(DEFAULTS), raw)
     validate_config(cfg, path)
     return cfg
@@ -209,6 +272,31 @@ def validate_config(cfg, path):
     for key in ("min_evidence_units", "min_files_per_repo"):
         if not isinstance(cfg["thresholds"][key], int) or cfg["thresholds"][key] < 1:
             errors.append(f"thresholds.{key} must be a positive integer")
+    for name, least in MINIMUM.items():
+        value = cfg
+        for part in name.split("."):
+            value = value[part]
+        if value < least:
+            errors.append(f"{name} must be {least} or more (got {value})")
+    if not 0 <= cfg["sample"]["round2_fraction"] <= 1:
+        errors.append("sample.round2_fraction must be between 0 and 1")
+    if cfg["thresholds"]["majority_repos"] > cfg["thresholds"]["consensus_repos"]:
+        errors.append(
+            "thresholds.majority_repos must not be above thresholds.consensus_repos, "
+            "or a practice could be a majority and never a consensus"
+        )
+    if cfg["call"]["max_unit_tokens"] > cfg["call"]["code_tokens"]:
+        errors.append(
+            "call.max_unit_tokens must not be above call.code_tokens, or one unit would not fit a call; "
+            "lower call.max_unit_tokens"
+        )
+    for key, value in cfg["paths"].items():
+        if value and not Path(value).is_absolute():
+            cfg["paths"][key] = value = str((path.parent / value).resolve())
+        if value and not Path(value).exists():
+            errors.append(
+                f"paths.{key}: {value} does not exist; give a path relative to the config file, or leave it empty"
+            )
     if errors:
         raise SystemExit("config errors:\n  " + "\n  ".join(errors))
 

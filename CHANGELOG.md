@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The config is checked when it is loaded. An unknown key is refused with the likely name (`call.code_token`:
+  did you mean `call.code_tokens`?), as are a value of the wrong kind, counts below their minimum, a majority
+  threshold above the consensus threshold, `max_unit_tokens` above `code_tokens`, and a file under `[paths]`
+  that does not exist. Typos used to be merged in and ignored. `[paths]` entries are relative to the config file.
 - Call ids and cache keys now cover each question's wording and options and the model settings (mode, name,
   temperature, `max_output_tokens`, `extra_body`). Rewording a question or switching models used to reuse the
   old answers without a word. Every existing call id changes, so a workdir from an earlier version is re-asked.

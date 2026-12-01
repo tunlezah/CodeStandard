@@ -140,6 +140,44 @@ class HttpModelTest(Tmp):
         self.assertIn("model.extra_body", str(stop.exception))
 
 
+class ConfigTest(Tmp):
+    BASE = '[[repos]]\nname = "a"\npath = "."\n'
+
+    def refused(self, text):
+        config = self.tmp / "stdx.toml"
+        config.write_text(text)
+        with self.assertRaises(SystemExit) as stop:
+            load_config(config)
+        return str(stop.exception)
+
+    def test_a_misspelt_setting_is_refused_with_the_likely_name(self):
+        message = self.refused(self.BASE + "[call]\ncode_token = 5000\n")
+        self.assertIn("call.code_token is not a known setting; did you mean call.code_tokens?", message)
+        self.assertIn("recencey_months is not a known setting", self.refused("recencey_months = 6\n" + self.BASE))
+        self.assertIn("comit is not a known setting", self.refused(self.BASE + 'comit = "abc"\n'))
+
+    def test_a_setting_of_the_wrong_kind_is_refused(self):
+        self.assertIn("lenses must be a list, not a text", self.refused('lenses = "NAM"\n' + self.BASE))
+        self.assertIn("call.max_units must be a whole number", self.refused(self.BASE + "[call]\nmax_units = 2.5\n"))
+        self.assertIn("call must be a table", self.refused("call = 3\n" + self.BASE))
+
+    def test_values_that_would_gut_a_run_are_refused(self):
+        self.assertIn("call.retries must be 0 or more", self.refused(self.BASE + "[call]\nretries = -1\n"))
+        message = self.refused(self.BASE + "[thresholds]\nmajority_repos = 0.95\n")
+        self.assertIn("thresholds.majority_repos must not be above thresholds.consensus_repos", message)
+        message = self.refused(self.BASE + "[call]\ncode_tokens = 1500\n")
+        self.assertIn("call.max_unit_tokens must not be above call.code_tokens", message)
+        self.assertIn("paths.questions", self.refused(self.BASE + '[paths]\nquestions = "missing.csv"\n'))
+
+    def test_paths_are_taken_relative_to_the_config_file(self):
+        (self.tmp / "bank.csv").write_text("id,lens,applies_to,source,lang,question,options\n")
+        config = self.tmp / "stdx.toml"
+        config.write_text(self.BASE + '[paths]\nquestions = "bank.csv"\n[areas]\nauth = ["**/auth/**"]\n')
+        cfg = load_config(config)
+        self.assertEqual(cfg["paths"]["questions"], str((self.tmp / "bank.csv").resolve()))
+        self.assertEqual(cfg["areas"], {"auth": ["**/auth/**"]})
+
+
 class OtherLanguageTest(Tmp):
     def test_c_repo_runs_end_to_end_without_python_tooling(self):
         for repo in ("one", "two"):
