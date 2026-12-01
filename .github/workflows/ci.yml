@@ -1,0 +1,29 @@
+# Runs the three checks from AGENTS.md. The project itself needs nothing but Python.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -t .
+      - name: Demo pipeline with the mock model
+        run: python3 bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
+      - name: Check the working files against the schemas
+        run: python3 bin/stdx --config examples/demo/stdx.toml check
