@@ -13,15 +13,18 @@ from .avoid import run_avoid
 from .cluster import run_cluster, run_promote
 from .config import PACKAGE_DIR, Ctx, load_config
 from .draft import run_draft
+from .evaluation import evaluate_cases, load_cases
 from .inventory import run_inventory
 from .measure import run_measure
 from .observe import rebuild, run_observe
 from .plan import run_plan
+from .policy import conform, draft_policy, load_policy, render_policy
 from .prompts import file_lines
 from .render import run_render
 from .schema import run_check
+from .stability import compare_runs
 from .tally import run_tally
-from .util import log, now_iso, read_jsonl, write_text
+from .util import csv_safe, log, now_iso, read_json, read_jsonl, redact_secrets, write_json, write_text
 
 STAGES = [
     "inventory",
@@ -38,7 +41,7 @@ STAGES = [
 ]
 # a checkpoint must be approved before the stage it guards may run
 CHECKPOINT_BEFORE = {"observe-r1": "A", "draft": "B"}
-EXIT_REJECTS, EXIT_CHECKPOINT, EXIT_WAITING, EXIT_CHECK = 3, 10, 11, 4
+EXIT_REJECTS, EXIT_CHECKPOINT, EXIT_WAITING, EXIT_CHECK, EXIT_MODEL_FAILURE = 3, 10, 11, 4, 12
 
 
 def run_stage(ctx, stage, args):
@@ -87,6 +90,12 @@ def stage_exit(ctx, stage, summary, args):
             f"{ctx.p('calls/out')} under the same file name, then run the stage again."
         )
         return EXIT_WAITING
+    if stage.startswith("observe") and (summary.get("errors", 0) or summary.get("unanswered", 0)):
+        log(
+            f"{stage}: {summary.get('errors', 0)} failed calls and {summary.get('unanswered', 0)} "
+            "unanswered question/unit pairs remain; fix the endpoint or retry before trusting this run."
+        )
+        return EXIT_MODEL_FAILURE
     limit = ctx.cfg["thresholds"]["stage_stop_reject_rate"]
     if stage.startswith("observe") and summary.get("reject_rate", 0) > limit:
         log(
@@ -149,20 +158,52 @@ def cmd_approve(ctx, args):
 
 
 def cmd_audit_sample(ctx, args):
-    """Write a random sample of accepted model answers with their code line, for hand-checking in the pilot."""
+    """Write a seeded sample of model answers, including NA, absent and missing responses."""
     questions = {q["id"]: q for q in ctx.questions}
-    answers = [a for a in read_jsonl(ctx.p("obs/answers.jsonl")) if a["source"] == "model" and a["line"] > 0]
-    random.Random(ctx.cfg["seed"]).shuffle(answers)
+    units = {u["unit_id"]: u for u in read_jsonl(ctx.p("plan/units.jsonl"))}
+    calls = {c["call_id"]: c for c in read_jsonl(ctx.p("plan/calls.jsonl"))}
+    answers = [a for a in read_jsonl(ctx.p("obs/answers.jsonl")) if a["source"] == "model"]
+    rows = []
+    for answer in answers:
+        question = questions[answer["qid"]]
+        if answer["option"] == "NA":
+            status = "NA"
+        elif answer["option"] in question["absent"]:
+            status = "not present"
+        else:
+            status = "answered"
+        rows.append({**answer, "status": status})
+    covered = {(a["unit_id"], a["qid"]) for a in answers}
+    for done in read_jsonl(ctx.p("obs/calls_done.jsonl")):
+        call = calls.get(done["call_id"], {})
+        for unit_id, qid in done["missing"]:
+            if (unit_id, qid) in covered or qid not in questions or unit_id not in units:
+                continue
+            unit = units[unit_id]
+            rows.append(
+                {
+                    "repo": unit["repo"], "path": unit["path"], "line": 0, "lang": unit["lang"],
+                    "qid": qid, "unit_id": unit_id, "option": "", "status": "missing",
+                    "call_id": done["call_id"], "round": call.get("round", 1),
+                }
+            )
+    random.Random(ctx.cfg["seed"]).shuffle(rows)
     path = ctx.p("out/audit_sample.csv")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["repo", "path", "line", "code", "question", "answer", "correct (y/n)"])
-        for a in answers[: args.n]:
-            lines = file_lines(ctx, a["repo"], a["path"])
-            code = lines[a["line"] - 1].strip() if a["line"] <= len(lines) else ""
-            writer.writerow([a["repo"], a["path"], a["line"], code, questions[a["qid"]]["question"], a["option"], ""])
-    log(f"audit sample: {min(args.n, len(answers))} answers written to {path}")
+        writer.writerow([
+            "repo", "path", "lang", "unit_id", "qid", "line", "code", "question", "answer", "status",
+            "correct (y/n)",
+        ])
+        for a in rows[: args.n]:
+            lines = file_lines(ctx, a["repo"], a["path"]) if a["line"] else []
+            code = redact_secrets(lines[a["line"] - 1].strip()) if 0 < a["line"] <= len(lines) else ""
+            writer.writerow(csv_safe(value) for value in [
+                a["repo"], a["path"], a["lang"], a["unit_id"], a["qid"], a["line"], code,
+                questions[a["qid"]]["question"], a["option"], a["status"], "",
+            ])
+    log(f"audit sample: {min(args.n, len(rows))} responses written to {path}")
     return 0
 
 
@@ -172,6 +213,72 @@ def cmd_init(args):
         raise SystemExit(f"{target} already exists")
     shutil.copy(PACKAGE_DIR / "data" / "stdx.example.toml", target)
     log(f"wrote {target}; edit it, then run 'stdx --config {target} run-all'")
+    return 0
+
+
+def cmd_policy_init(ctx, args):
+    """Create pending human-review records from the completed evidence tally."""
+    tallies = read_json(ctx.p("tallies/tallies.json"))
+    commits = {row["name"]: row["commit"] for row in read_json(ctx.p("out/manifest.json"))["repos"]}
+    data = draft_policy(tallies, ctx.questions, commits)
+    target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
+    write_json(target, data)
+    log(f"policy-init: {len(data['rules'])} pending candidates written to {target}; no rule was approved")
+    return 0
+
+
+def cmd_policy_check(ctx, args):
+    target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
+    data = load_policy(target)
+    pending = sum(r["decision"] == "pending" for r in data["rules"])
+    log(f"policy-check: {len(data['rules'])} rules valid; {pending} pending")
+    return 0
+
+
+def cmd_policy_render(ctx, args):
+    target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
+    data = load_policy(target)
+    render_policy(data, ctx.p("out/APPROVED_POLICY.md"), ctx.p("out/AGENTS.md"))
+    log("policy-render: wrote approved policy and coding-agent guidance")
+    return 0
+
+
+def cmd_conform(ctx, args):
+    target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
+    data = load_policy(target)
+    advisories, findings = conform(data, args.target_repo, ctx.cfg["areas"])
+    for rule_id in advisories:
+        log(f"advisory: {rule_id} is owner-approved but has no blocking check")
+    for path, line, rule_id, message in findings:
+        log(f"{path}:{line}: {rule_id}: {message}")
+    log(f"conform: {len(advisories)} advisory rules; {len(findings)} blocking findings")
+    return 1 if findings else 0
+
+
+def cmd_evaluate(args):
+    """Score reviewed raw-answer fixtures without contacting a model."""
+    scores = evaluate_cases(load_cases(args.fixtures))
+    print("language:question | cases | accuracy | rejects | missing | NA | not present")
+    for key, row in sorted(scores.items()):
+        print(
+            f"{key} | {row['cases']} | {row['accuracy']:.1%} | {row['rejects']} | "
+            f"{row['missing']} | {row['na']} | {row['not_present']}"
+        )
+    return 0
+
+
+def cmd_seed_compare(args):
+    """Compare separate seeded runs without treating any one sample as proof."""
+    result = compare_runs(args.workdirs)
+    print("seed | sampled files | overlap with first")
+    for seed, sampled, overlap in zip(
+        result["seeds"], result["sampled_files"], result["sample_overlap_with_first"]
+    ):
+        print(f"{seed} | {sampled} | {overlap}")
+    print("language:question | results | agree")
+    for row in result["questions"]:
+        rendered = ", ".join(f"{standing}/{winner or 'none'}" for standing, winner in row["results"])
+        print(f"{row['language']}:{row['qid']} | {rendered} | {'yes' if row['agree'] else 'no'}")
     return 0
 
 
@@ -234,6 +341,19 @@ def build_parser():
     approve.add_argument("checkpoint", choices=["A", "B", "C"])
     audit = sub.add_parser("audit-sample", parents=[common], help="write model answers to hand-check")
     audit.add_argument("-n", type=int, default=30)
+    policy_init = sub.add_parser("policy-init", parents=[common], help="create pending owner-review rules from tallies")
+    policy_init.add_argument("--rules", help="output policy JSON path")
+    policy_check = sub.add_parser("policy-check", parents=[common], help="validate a policy JSON file")
+    policy_check.add_argument("--rules", help="policy JSON path")
+    policy_render = sub.add_parser("policy-render", parents=[common], help="render accepted policy and agent guidance")
+    policy_render.add_argument("--rules", help="policy JSON path")
+    conform_cmd = sub.add_parser("conform", parents=[common], help="check a repository against approved policy checks")
+    conform_cmd.add_argument("--rules", help="policy JSON path")
+    conform_cmd.add_argument("--target-repo", required=True, help="repository directory to inspect")
+    evaluate = sub.add_parser("evaluate", parents=[common], help="score reviewed raw-answer fixtures; no model call")
+    evaluate.add_argument("--fixtures", required=True, help="reviewed JSONL answer cases")
+    seed_compare = sub.add_parser("seed-compare", parents=[common], help="compare findings across separate seeded runs")
+    seed_compare.add_argument("--workdirs", nargs="+", required=True, help="completed work directories, one per seed")
     init = sub.add_parser("init", help="write an example config")
     init.add_argument("path", nargs="?", default="stdx.toml")
     return parser
@@ -243,6 +363,10 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command == "init":
         return cmd_init(args)
+    if args.command == "evaluate":
+        return cmd_evaluate(args)
+    if args.command == "seed-compare":
+        return cmd_seed_compare(args)
     util.VERBOSE = args.verbose
     cfg = load_config(args.config)
     workdir = Path(args.workdir) if args.workdir else Path(args.config).resolve().parent / cfg["workdir"]
@@ -255,6 +379,14 @@ def main(argv=None):
         return cmd_approve(ctx, args)
     if args.command == "audit-sample":
         return cmd_audit_sample(ctx, args)
+    if args.command == "policy-init":
+        return cmd_policy_init(ctx, args)
+    if args.command == "policy-check":
+        return cmd_policy_check(ctx, args)
+    if args.command == "policy-render":
+        return cmd_policy_render(ctx, args)
+    if args.command == "conform":
+        return cmd_conform(ctx, args)
     if args.command == "check":
         return EXIT_CHECK if run_check(ctx) else 0
     stage = args.stage if args.command == "run" else args.command

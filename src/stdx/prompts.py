@@ -1,9 +1,10 @@
 """Prompt rendering. Units are shown with their real file line numbers so answers can cite them."""
 
 from pathlib import Path
+from html import escape
 
 from .config import LENS_NAMES
-from .util import fill, read_text
+from .util import fill, read_text, redact_secrets
 
 _line_cache = {}
 
@@ -39,8 +40,8 @@ def render_units(ctx, units):
             f"=== UNIT {tag} | repo={unit['repo']} | path={unit['path']} | "
             f"lang={unit['lang']} | role={unit['role']} ==="
         )
-        body = "\n".join(f"{n}: {text}" for n, text in linemap.items())
-        blocks.append(f"{head}\n{body}\n=== END {tag} ===")
+        body = "\n".join(f"{n}: {escape(redact_secrets(text))}" for n, text in linemap.items())
+        blocks.append(f"<unit-data id=\"{tag}\">\n{head}\n{body}\n</unit-data>")
     return "\n".join(blocks), tags, linemaps
 
 

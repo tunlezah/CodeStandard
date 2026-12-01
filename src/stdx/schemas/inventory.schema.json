@@ -74,7 +74,7 @@
           },
           "status": {
             "type": "string",
-            "pattern": "^(in|excluded:(glob|large|binary|generated|minified|stale))$"
+            "pattern": "^(in|excluded:(glob|large|binary|generated|minified|stale|lfs))$"
           },
           "areas": {
             "type": "array",

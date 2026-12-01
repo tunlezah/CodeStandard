@@ -2,6 +2,7 @@
 
 import functools
 import hashlib
+import html
 import json
 import re
 import sys
@@ -9,6 +10,11 @@ import time
 from pathlib import Path
 
 VERBOSE = False
+SECRET_ASSIGNMENT = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(password|passwd|secret|token|api[_-]?key|private[_-]?key|authorization)"
+    r"\b(\s*[:=]\s*)((?:Bearer\s+)?[^\s,;]+)"
+)
+SECRET_TOKEN = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})\b")
 
 
 def log(msg, verbose=False):
@@ -150,4 +156,35 @@ def fill(template, **values):
 
 def md_cell(text):
     """Make text safe for a Markdown table cell."""
-    return str(text).replace("|", "\\|").replace("\n", " ")
+    return html.escape(str(text), quote=False).replace("|", "\\|").replace("\n", " ")
+
+
+def md_text(text):
+    """Escape untrusted inline Markdown and HTML while retaining plain text."""
+    return (
+        html.escape(str(text), quote=False)
+        .replace("`", "\\`")
+        .replace("*", "\\*")
+        .replace("_", "\\_")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
+
+
+def csv_safe(value):
+    """Prefix text that spreadsheet apps could otherwise interpret as a formula."""
+    if isinstance(value, str) and value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def redact_secrets(text):
+    """Redact common credential assignments and recognizable token formats from text."""
+    text = SECRET_ASSIGNMENT.sub(r"\1\2[REDACTED]", text)
+    text = SECRET_TOKEN.sub("[REDACTED]", text)
+    return re.sub(
+        r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        "[REDACTED PRIVATE KEY]",
+        text,
+        flags=re.S,
+    )

@@ -26,7 +26,7 @@ Notes:
 | --- | --- | --- |
 | Languages | Every language with at least 30 in-scope files | A small language matters: list it under `languages`. |
 | Whose vote counts | One vote per repo; files changed in the last 24 months | Never, for now: other weightings are on the backlog. The standard flags rules that pooling would change. |
-| Thresholds | 70% follows, 80% consensus, over 50% majority, 10 files minimum | You have 2 or 3 repos: read every majority as an open decision. |
+| Thresholds | 70% follows, 80% consensus, over 50% majority, 10 files minimum, 3 files per voting repo, 20% answer coverage | You have 2 or 3 repos: read every majority as an open decision. |
 | Sample areas | None | Some code must not be missed: add path globs under `[areas]` (auth, persistence, API). |
 | Language packs | Core bank only | You want idiom-level rules: add rows with a `lang` value to `questions.csv`. |
 | Avoid seeds | Five examples | You have banned-API lists or linter "disallow" rules: put them in your own `avoid_seeds.csv`. |
@@ -35,3 +35,6 @@ Notes:
 
 Three options from the original design are not implemented yet and are rejected by config validation:
 `weighting = "per_file"`, `declared_vs_observed = "declared_wins"` and `rationale = "allow_inferred"`.
+
+Evidence sufficiency also uses `thresholds.min_files_per_repo` (default 3) and
+`thresholds.min_evidence_share` (default 0.2). A missing repo vote cannot count toward consensus.

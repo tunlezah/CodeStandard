@@ -27,8 +27,9 @@ Then, in the GitLab project:
 ## Requirements
 
 - Python 3.11+ (for `tomllib`). Nothing else. There is no `requirements.txt` on purpose.
+- Config files use TOML or JSON; YAML is intentionally unsupported so loading config never needs PyYAML.
 - `git`, only if the repos to analyse are git checkouts.
-- Run from a checkout with `bin/stdx`. `pip install -e .` also works where setuptools is available,
+- Run from a checkout with `python3 bin/stdx`. `pip install -e .` also works where setuptools is available,
   but is not needed.
 
 ## Pointing at the model
@@ -42,9 +43,15 @@ endpoint = "http://<your gateway>/v1"
 name = "<model id as the gateway knows it>"
 api_key_env = "STDX_API_KEY"     # the name of the environment variable, not the key
 concurrency = 4
+# proxy = "http://proxy.internal:8080"  # optional; ambient proxy variables are ignored
 ```
 
 - The key is read from the environment and never written to disk or to the manifest.
+- No proxy is used unless `model.proxy` is set explicitly. Repository credentials are redacted from model
+  prompts and evidence snippets before they are written to Markdown.
+- The configured HTTP endpoint is stored in the manifest, so embedded URL credentials and query parameters
+  are rejected. Use HTTPS for a remote endpoint; an explicitly configured proxy can read traffic sent to an
+  HTTP endpoint.
 - `concurrency` is the number of simultaneous requests. Keep it low on a shared gateway.
 - Run `stdx plan --dry-run` first: it prints the number of calls and an input-token estimate.
 - `--limit N` on `observe-r1` sends at most N calls, which is useful for spreading a run over quiet hours.
@@ -56,6 +63,12 @@ Set `mode = "files"`. Each stage that needs the model writes prompts to `<workdi
 with exit code 11. For each `<id>.txt` there is a `<id>.wrapper.txt` holding a one-line instruction for
 the agent. Give each prompt to a fresh agent session, have it write `<workdir>/calls/out/<id>.txt`, then
 run `stdx resume`. Expect more retries than in `http` mode.
+
+Repository text in prompts is untrusted data and common credentials are redacted, but redaction is a
+best-effort filter. Run the agent CLI in a sandbox with access only to its prompt and answer path, no
+shell/tools, and no write access to `checkpoints/` or the source repositories. Create the answer file
+only after the complete response is ready; empty files remain pending. Treat every answer as untrusted:
+`stdx` parses it before use.
 
 ## Reproducibility
 

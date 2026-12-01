@@ -9,6 +9,12 @@
     "winner",
     "per_repo",
     "files_with_evidence",
+    "files_asked",
+    "evidence_share",
+    "na_answers",
+    "not_present_answers",
+    "production_repos",
+    "repos_with_vote",
     "sources"
   ],
   "properties": {
@@ -32,8 +38,14 @@
     },
     "files_with_evidence": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     },
+    "files_asked": {"type": "integer", "minimum": 0},
+    "evidence_share": {"type": "number", "minimum": 0, "maximum": 1},
+    "na_answers": {"type": "integer", "minimum": 0},
+    "not_present_answers": {"type": "integer", "minimum": 0},
+    "production_repos": {"type": "integer", "minimum": 1},
+    "repos_with_vote": {"type": "integer", "minimum": 0},
     "stability": {
       "type": [
         "number",

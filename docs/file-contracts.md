@@ -20,7 +20,7 @@ cross-checks the ids between files.
   clusters/raw/                  raw clustering answers
   clusters/clusters.jsonl        notes grouped into practices
   questions_promoted.csv         round-2 questions written by `promote`
-  tallies/tallies.json           per language and question: counts, standing, stability, evidence, deviations
+  tallies/tallies.json           per language and question: asked/evidenced, NA/not-present, standing, evidence, deviations
   avoid/raw/                     raw avoid proposals
   avoid/candidates.jsonl         every candidate with its pattern self-test result
   avoid/verified.jsonl           searched candidates with hit counts, label and exceptions
@@ -36,7 +36,26 @@ cross-checks the ids between files.
   out/run_report.md
   out/manifest.json              versions, hashes, thresholds, repos and commits for reproducibility
   out/audit_sample.csv           written by `stdx audit-sample`
+  policy/rules.json             versioned policy candidates and owner decisions
 ```
+
+`out/audit_sample.csv` has `repo,path,lang,unit_id,qid,line,code,question,answer,status,correct (y/n)`.
+`status` is `answered`, `NA`, `not present`, or `missing`. A human fills the final column with `y` or
+`n`; render reports accuracy only for rows with a verdict. The sample is deterministic for a given
+run seed, but its accuracy is a reviewed sample estimate, not proof of policy correctness.
+
+Inventory status includes `excluded:lfs` for Git LFS pointer files; the pointer text is not inspected as
+source evidence.
+
+Rejected answer lines include `lang`, `qid`, and `unit_id` when the parser can resolve those fields, so
+reject counts can be grouped with the corresponding evidence and unanswered pairs.
+
+`policy/rules.json` uses format version 1. `stdx policy-init` creates pending entries from settled
+findings; a person records `accept`, `reject`, or `revise`, owner, rationale, applicability, path-glob
+exceptions with reasons, strength, and evidence provenance. Only accepted or revised entries appear in generated policy guidance.
+An `advisory` entry does not block; a `check` entry names one of the built-in conformance checks.
+`stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
+and `stdx conform --target-repo PATH` runs only explicit blocking checks.
 
 ## Line formats the model writes
 
