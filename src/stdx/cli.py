@@ -40,12 +40,17 @@ STAGES = [
     "draft",
     "render",
 ]
+# stages that send prompts to the model
+MODEL_STAGES = ("observe-r1", "cluster", "observe-r2", "avoid", "draft")
 # a checkpoint must be approved before the stage it guards may run
 CHECKPOINT_BEFORE = {"observe-r1": "A", "draft": "B"}
 EXIT_REJECTS, EXIT_CHECKPOINT, EXIT_WAITING, EXIT_CHECK, EXIT_MODEL_FAILURE = 3, 10, 11, 4, 12
 
 
 def run_stage(ctx, stage, args):
+    if args.dry_run and stage in ("cluster", "avoid", "draft"):
+        log(f"{stage}: dry run, so no prompt is built or sent; this stage calls the model")
+        return {"dry_run": True}
     if stage == "inventory":
         return run_inventory(ctx, args.repo)
     if stage == "measure":
@@ -133,6 +138,9 @@ def cmd_run_all(ctx, args):
         code = stage_exit(ctx, stage, run_stage(ctx, stage, args), args)
         if code or args.dry_run and stage == "plan":
             return code
+        if args.dry_run and stage in MODEL_STAGES:
+            log(f"dry run: stopped at {stage}, the first stage that would call the model; nothing was sent")
+            return 0
     log(f"done. Draft standard: {ctx.p('out/CODING_STANDARD.md')}. Checkpoint C: review it, then 'stdx approve C'.")
     return 0
 
@@ -325,7 +333,7 @@ def common_options(top_level):
         "--dry-run",
         action="store_true",
         default=default(False),
-        help="plan and observe: report what would be sent, send nothing",
+        help="report what would be sent; no model call is made in any stage, and run-all stops at the first one",
     )
     common.add_argument(
         "--fail-on-rejects",

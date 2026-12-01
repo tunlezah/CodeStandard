@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `--dry-run` makes no model call in any stage. `run-all --dry-run --from-stage observe-r1` used to report the
+  pending observe calls and then send the cluster, avoid and draft calls and write a standard. A dry run now
+  stops at the first stage that would call the model.
 - `checkpoints/decisions.toml` is checked when it is read: unknown sections and keys, a rule key that names no
   question of the run, a winner that is not an option of its question, and an unknown resolution all stop the
   stage with the file name and the key. A winner that was not an option used to become a rule.

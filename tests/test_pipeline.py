@@ -146,6 +146,21 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run"), 0)
         self.assertFalse((self.work / "plan" / "calls.jsonl").exists())
 
+    def test_dry_run_from_a_later_stage_makes_no_model_call(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        for name in ("clusters", "avoid", "draft", "out"):
+            shutil.rmtree(self.work / name)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run", "--from-stage", "cluster"), 0)
+        for stage in ("cluster", "avoid", "draft"):
+            self.assertEqual(self.run_cli(stage, "--dry-run"), 0)
+        self.assertEqual([p for p in self.work.rglob("raw/*.txt") if p.parent.parent.name != "obs"], [])
+        self.assertFalse((self.work / "out" / "CODING_STANDARD.md").exists())
+        # with observe answers removed, a dry run reports the pending calls and still sends nothing
+        shutil.rmtree(self.work / "obs")
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run", "--from-stage", "observe-r1"), 0)
+        self.assertFalse((self.work / "obs" / "raw").exists())
+        self.assertFalse((self.work / "clusters").exists())
+
     def test_limit_caps_the_calls_sent(self):
         for stage in ("inventory", "measure", "plan"):
             self.run_cli(stage)
