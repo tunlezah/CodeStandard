@@ -6,7 +6,7 @@ from .config import LENS_NAMES
 from .model import cached_complete, make_model
 from .parse import parse_cluster
 from .plan import plan_round2
-from .util import fill, log, read_jsonl, write_jsonl
+from .util import est_tokens, fill, log, read_jsonl, write_jsonl
 
 BATCH = 150
 
@@ -15,8 +15,24 @@ class Waiting(Exception):
     """A files-mode answer is still outstanding."""
 
 
+def note_batches(ctx, items):
+    """Split [(id, text)] into batches of at most 150 notes that also fit the prompt budget, when one is set."""
+    room = None
+    if ctx.prompt_budget is not None:
+        room = ctx.prompt_budget - est_tokens(ctx.prompt("cluster_system")) - est_tokens(ctx.prompt("cluster_user"))
+    out, current, used = [], [], 0
+    for item in items:
+        size = est_tokens(f"{item[0]} | {item[1]}")
+        if current and (len(current) >= BATCH or (room is not None and used + size > room)):
+            out.append(current)
+            current, used = [], 0
+        current.append(item)
+        used += size
+    return out + ([current] if current else [])
+
+
 def cluster_items(ctx, model, items, lens_name, kind):
-    """Group [(id, text)] into [(statement, [ids])]. Batches of 150, then one merge pass over the groups."""
+    """Group [(id, text)] into [(statement, [ids])]. One call per batch, then one merge pass over the groups."""
     repaired = 0
 
     def one(batch):
@@ -37,14 +53,15 @@ def cluster_items(ctx, model, items, lens_name, kind):
 
     if len(items) == 1:
         return [(items[0][1], [items[0][0]])], 0
-    if len(items) <= BATCH:
+    parts = note_batches(ctx, items)
+    if len(parts) == 1:
         return one(items), repaired
     first = []
-    for start in range(0, len(items), BATCH):
-        first += one(items[start : start + BATCH])
+    for part in parts:
+        first += one(part)
     named = [(f"g{k:03d}", statement, ids) for k, (statement, ids) in enumerate(g for g in first if g[0] != "MISC")]
     misc = [i for statement, ids in first if statement == "MISC" for i in ids]
-    if 1 < len(named) <= BATCH:
+    if len(named) > 1 and len(note_batches(ctx, [(gid, statement) for gid, statement, _ in named])) == 1:
         members = {gid: ids for gid, _, ids in named}
         merged = []
         for statement, gids in one([(gid, statement) for gid, statement, _ in named]):

@@ -6,20 +6,44 @@ import time
 import urllib.error
 import urllib.request
 
-from .util import fill, log, read_text, short_hash, write_text
+from .util import est_tokens, fill, log, read_text, short_hash, write_text
 
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
 
 
-def completion_text(data):
-    """Return non-empty assistant content or raise when the endpoint returned an unusable completion."""
+def completion_text(data, keep_partial=False):
+    """Return non-empty assistant content or raise when the endpoint returned an unusable completion.
+
+    An answer cut off at the output limit is an error, unless keep_partial is set: then its complete
+    lines are returned and the cut-off last line is dropped. Observe uses that, because each line
+    is one finding and the questions left unanswered are asked again with fewer units.
+    """
     choice = data["choices"][0]
-    if choice.get("finish_reason") == "length":
-        raise ValueError("model response was truncated at the output token limit; increase call.max_output_tokens")
     content = choice.get("message", {}).get("content")
+    if choice.get("finish_reason") == "length":
+        if not keep_partial:
+            raise ValueError(
+                "model response was truncated at the output token limit; increase call.max_output_tokens"
+            )
+        content = content.rsplit("\n", 1)[0] if isinstance(content, str) and "\n" in content else ""
+        log("model answer was cut off at call.max_output_tokens; its complete lines are kept")
     if not isinstance(content, str) or not content.strip():
         raise ValueError("model endpoint returned empty content; check the endpoint response format")
     return content
+
+
+def check_fits(ctx, stage, system, user):
+    """Stop with advice when a prompt cannot fit the configured context window; return its token estimate."""
+    size, budget = est_tokens(system) + est_tokens(user), ctx.prompt_budget
+    if budget is not None and size > budget:
+        raise SystemExit(
+            f"{stage}: a prompt of about {size:,} tokens does not fit. model.context_tokens is "
+            f"{ctx.cfg['model']['context_tokens']:,}, which leaves {budget:,} for the prompt after "
+            "call.max_output_tokens and call.reasoning_tokens. Lower call.code_tokens (and call.max_unit_tokens), "
+            "shorten your avoid seed list if this is the avoid stage, or raise model.context_tokens if the "
+            "server really has a larger window."
+        )
+    return size
 
 
 class HttpModel:
@@ -55,7 +79,7 @@ class HttpModel:
             try:
                 with self.opener.open(request, timeout=self.cfg["timeout_s"]) as response:
                     data = json.load(response)
-                return completion_text(data)
+                return completion_text(data, keep_partial=meta.get("stage") == "observe")
             except urllib.error.HTTPError as error:
                 if error.code not in RETRY_STATUS or attempt == 2:
                     body = error.read().decode("utf-8", errors="replace")[:1000]
@@ -110,6 +134,7 @@ def cached_complete(ctx, model, stage, system, user, meta):
     path = ctx.p(f"{stage}/raw/{key}.txt")
     if path.exists():
         return read_text(path)
+    check_fits(ctx, stage, system, user)
     try:
         text = model.complete(system, user, {**meta, "stage": stage, "id": f"{stage}-{key}"})
     except Exception as error:

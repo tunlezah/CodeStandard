@@ -4,6 +4,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
 from .lang_c import MEASURED as C_MEASURED, measure_c
 from .lang_python import import_graph, measure_python
@@ -192,7 +193,10 @@ def measure_repo(ctx, inv):
         graph_lines += [f"cycle: {' <-> '.join(group)}" for group in cycles[:10]]
         graph_lines += [f"most imported: {path} (by {n} files)" for path, n in graph["top_fan_in"]]
 
-    outline = build_outline(inv["repo"], code, symbols, imports, graph_lines, ctx.cfg["call"]["code_tokens"])
+    budget = ctx.cfg["call"]["code_tokens"]
+    if ctx.prompt_budget is not None:
+        budget = min(budget, max(0, ctx.prompt_budget - PROMPT_OVERHEAD))
+    outline = build_outline(inv["repo"], code, symbols, imports, graph_lines, budget)
     write_text(ctx.p(f"plan/outline/{inv['repo']}.txt"), outline)
 
     languages = {}

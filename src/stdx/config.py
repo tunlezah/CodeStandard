@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .util import read_text
 
 PACKAGE_DIR = Path(__file__).resolve().parent
+PROMPT_OVERHEAD = 1200  # tokens of instructions and questions around the code in one observe call
 
 LENS_NAMES = {
     "NAM": "Naming",
@@ -57,7 +58,8 @@ DEFAULTS = {
         "max_units": 6,
         "max_unit_tokens": 8000,
         "max_questions": 12,
-        "max_output_tokens": 2000,
+        "max_output_tokens": 3000,
+        "reasoning_tokens": 0,
         "max_notes_per_unit": 5,
         "temperature": 0,
         "retries": 1,
@@ -85,6 +87,7 @@ DEFAULTS = {
         "mode": "http",
         "endpoint": "http://localhost:4000/v1",
         "name": "",
+        "context_tokens": 0,
         "api_key_env": "STDX_API_KEY",
         "concurrency": 4,
         "timeout_s": 300,
@@ -148,6 +151,20 @@ def validate_config(cfg, path):
             or parsed_proxy.query
         ):
             errors.append("model.proxy must be an http(s) URL without embedded credentials or query parameters")
+    sizes = {
+        "model.context_tokens": cfg["model"]["context_tokens"],
+        "call.max_output_tokens": cfg["call"]["max_output_tokens"],
+        "call.reasoning_tokens": cfg["call"]["reasoning_tokens"],
+    }
+    for key, value in sizes.items():
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            errors.append(f"{key} must be a whole number of tokens, 0 or more")
+    window = sizes["model.context_tokens"]
+    if not errors and window and sizes["call.max_output_tokens"] + sizes["call.reasoning_tokens"] >= window:
+        errors.append(
+            "call.max_output_tokens plus call.reasoning_tokens must be below model.context_tokens, "
+            "or no room is left for the prompt"
+        )
     extra_body = cfg["model"].get("extra_body", {})
     if not isinstance(extra_body, dict) or {"model", "messages"} & set(extra_body):
         errors.append("model.extra_body must be a table of extra request fields; it may not set model or messages")
@@ -271,6 +288,17 @@ class Ctx:
 
     def prompt(self, name):
         return read_text(self.prompts_dir / f"{name}.txt").rstrip("\n")
+
+    @property
+    def prompt_budget(self):
+        """Tokens one prompt may use: the model's window less the answer and thinking allowances.
+
+        None when model.context_tokens is 0, which means the window is unknown and nothing is checked.
+        """
+        window = self.cfg["model"]["context_tokens"]
+        if not window:
+            return None
+        return window - self.cfg["call"]["max_output_tokens"] - self.cfg["call"]["reasoning_tokens"]
 
     def active_repos(self):
         return [r for r in self.cfg["repos"] if r["tier"] != "excluded"]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `model.context_tokens` sets the model's window and `call.reasoning_tokens` an allowance for thinking. With a
+  window set, `plan` builds and measures every observe prompt and stops with advice when one cannot fit together
+  with its answer; the same check runs before each cluster, avoid and draft call, and cluster batches and the
+  outline are sized from the same budget. Checkpoint A prints the largest call. Default 0: nothing is checked.
+- An observe answer cut off at `max_output_tokens` keeps its complete lines and the unanswered questions are
+  retried with half the units. It used to fail the call on every resume. The default `max_output_tokens` is
+  3000 (was 2000), enough for a full batch of answer lines and notes.
 - Thinking text is removed before any model answer is parsed: `<think>` and `<thinking>` blocks, text before a
   closing tag whose opening tag is missing, and text after an opening tag that is never closed. Answer-shaped
   lines a reasoning model drafted while thinking were accepted as findings in every stage.

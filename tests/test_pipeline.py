@@ -138,6 +138,30 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
 
+    def set_window(self, context_tokens, max_output_tokens):
+        Path(self.config).write_text(
+            read_text(self.config)
+            + f"context_tokens = {context_tokens}\n[call]\nmax_output_tokens = {max_output_tokens}\n"
+        )
+
+    def test_a_call_that_cannot_fit_the_context_window_is_refused_before_anything_is_sent(self):
+        self.set_window(3000, 1000)
+        for stage in ("inventory", "measure"):
+            self.run_cli(stage)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("plan")
+        message = str(stop.exception)
+        self.assertIn("does not fit", message)
+        self.assertIn("model.context_tokens is 3,000, which leaves 2,000 for the prompt", message)
+        self.assertIn("Lower call.code_tokens", message)
+        self.assertFalse((self.work / "plan" / "calls.jsonl").exists())
+
+    def test_every_prompt_of_the_demo_fits_an_8k_window(self):
+        self.set_window(8000, 3000)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        review = read_text(self.work / "checkpoints" / "A_review.md")
+        self.assertIn("model.context_tokens is 8,000, so every call fits.", review)
+
     def add_file_with_one_unanswerable_question(self):
         """One unit whose NAM-06 answer is always refused, on the first attempt and on the retry."""
         (self.tmp / "repos" / "alpha" / "src" / "alpha" / "odd.py").write_text(

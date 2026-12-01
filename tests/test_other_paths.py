@@ -11,8 +11,9 @@ from unittest.mock import Mock
 
 from stdx.avoid import propose
 from stdx.cli import main
+from stdx.cluster import note_batches
 from stdx.config import Ctx, load_config
-from stdx.model import HttpModel
+from stdx.model import HttpModel, completion_text
 from stdx.parse import parse_observe, weak_anchor
 from stdx.prompts import render_units
 from stdx.util import read_json, read_jsonl, read_text
@@ -95,9 +96,41 @@ class HttpModelTest(Tmp):
         self.assertEqual((path, auth), ("/v1/chat/completions", "Bearer secret"))
         self.assertEqual(body["model"], "small-model")
         self.assertEqual([m["role"] for m in body["messages"]], ["system", "user"])
-        self.assertEqual((body["temperature"], body["max_tokens"]), (0, 2000))
+        self.assertEqual((body["temperature"], body["max_tokens"]), (0, 3000))
         # fields under [model.extra_body] are sent as written, for server switches such as thinking mode
         self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_a_cut_off_observe_answer_keeps_its_complete_lines(self):
+        cut = {"choices": [{"finish_reason": "length", "message": {"content": "A|U1|NAM-06|NA|-|-\nA|U2|NAM-0"}}]}
+        self.assertEqual(completion_text(cut, keep_partial=True), "A|U1|NAM-06|NA|-|-")
+        with self.assertRaises(ValueError):
+            completion_text(cut)
+        only_a_fragment = {"choices": [{"finish_reason": "length", "message": {"content": "A|U1|NAM"}}]}
+        with self.assertRaises(ValueError):
+            completion_text(only_a_fragment, keep_partial=True)
+
+    def test_answer_and_thinking_allowances_must_leave_room_for_a_prompt(self):
+        config = self.tmp / "stdx.toml"
+        config.write_text(
+            '[[repos]]\nname = "a"\npath = "."\n[model]\ncontext_tokens = 4000\n'
+            "[call]\nmax_output_tokens = 3000\nreasoning_tokens = 1000\n"
+        )
+        with self.assertRaises(SystemExit) as stop:
+            load_config(config)
+        self.assertIn("must be below model.context_tokens", str(stop.exception))
+
+    def test_cluster_batches_fit_the_window(self):
+        config = self.tmp / "stdx.toml"
+        template = (
+            '[[repos]]\nname = "a"\npath = "."\n[model]\ncontext_tokens = {window}\n[call]\nmax_output_tokens = 500\n'
+        )
+        notes = [(f"n{i:04d}", "Wraps every network call in the shared retry helper") for i in range(40)]
+        config.write_text(template.format(window=0))
+        self.assertEqual(len(note_batches(Ctx(load_config(config), self.tmp / "work"), notes)), 1)
+        config.write_text(template.format(window=1200))
+        small = note_batches(Ctx(load_config(config), self.tmp / "work"), notes)
+        self.assertGreater(len(small), 1)
+        self.assertEqual([note for batch in small for note in batch], notes)
 
     def test_extra_body_may_not_replace_the_messages(self):
         config = self.tmp / "stdx.toml"

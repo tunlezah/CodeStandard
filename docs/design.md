@@ -42,7 +42,7 @@ accepted policy records; advisory entries never block.
 4. **Scripts count; models never do.** Every number in the standard comes from `tally.py` or `measure.py`.
 5. **No line, no answer.** Each answer cites a line and an anchor copied from it. `parse.py` checks the anchor is there.
 6. **NA is a good answer.** It is the main guard against guessing.
-7. **Stay far below the window.** The default is 30k tokens of code per call.
+7. **Stay far below the window.** The default is 30k tokens of code per call. With `model.context_tokens` set, `plan` measures every assembled prompt and refuses a call that cannot fit with its answer; cluster batches and the outline are sized from the same budget.
 8. **One finding per line.** A malformed line costs one finding, not the whole call.
 9. **Stable prefix, question last.** System prompt and code come first, so a prefix cache can reuse them across lenses.
 10. **Observe, then judge.** Reading calls describe. Nothing is ranked until the tallies exist.
@@ -119,6 +119,7 @@ person confirms it at Checkpoint B.
 | --- | --- | --- |
 | Few NA answers and many anchor rejects | The model reports the language's usual convention, not the file's. | Lower `max_questions`. Add a second NA line to the prompt example. |
 | Later units get fewer answers | Attention fades across a long input. | Lower `max_units`. The retry already halves the batch. |
+| Answers stop mid-list | The answer hit `max_output_tokens`. | The complete lines are kept and the rest is retried with half the units. Raise `max_output_tokens` or lower `max_units`. |
 | Formatter output reported as a team choice | A tool enforces the style. | Read section 4 of the standard; mapping linter rules to questions is on the backlog. |
 | Vendored or generated code in results | Exclusion globs are incomplete. | Fix at Checkpoint A. |
 | A "Not used" item is wrong | The pattern is too narrow. | Prefer seed patterns written by people. Confirm at Checkpoint B. |
