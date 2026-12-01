@@ -96,4 +96,17 @@ only after the complete response is ready; empty files remain pending. Treat eve
 `out/manifest.json` records the tool version, model name, seed, thresholds, exclusion rules, hashes of
 the question bank, prompts and seed list, and for each repo its source, commit, dirty flag and a hash
 over all in-scope file hashes. Two runs are comparable when their manifests match apart from the
-timestamp. A repo with uncommitted changes is flagged `dirty` and the run warns.
+timestamp. A repo whose files differ from its commit is flagged `dirty` and the run warns. `stdx` hashes
+the files itself for this, so a checkout that rewrites files (line-ending conversion, a content filter)
+also counts as dirty.
+
+## Repositories you did not write
+
+`stdx` only reads a repo, but it reads it with `git`, and a repo's own `.git/config` can name programs
+that git runs. Every git command `stdx` issues switches off the file system monitor, hooks and signature
+checks, and `git status` is never used because it runs the repo's content filters. A git failure stops the
+run with git's own message; for "dubious ownership", follow git's hint and add the path as a
+`safe.directory` in your own git config.
+
+Still, analyse a fresh clone that you made yourself, not a directory or an archive that someone handed
+you: cloning does not copy the sender's `.git/config`.

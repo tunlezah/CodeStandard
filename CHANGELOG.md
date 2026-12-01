@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Git is run so that a repo's own `.git/config` cannot start a program: the file system monitor, hooks and
+  signature checks are switched off for every command, with a timeout. A dirty tree is found by hashing files
+  against `git ls-tree`, not with `git status`, which runs the repo's content filters. A git failure stops the
+  run with git's message instead of a traceback. Inventorying a planted repo used to run its programs.
 - `--dry-run` makes no model call in any stage. `run-all --dry-run --from-stage observe-r1` used to report the
   pending observe calls and then send the cluster, avoid and draft calls and write a standard. A dry run now
   stops at the first stage that would call the model.

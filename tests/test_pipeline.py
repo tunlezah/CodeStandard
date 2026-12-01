@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import os
 import shutil
 import subprocess
 import tempfile
@@ -386,7 +387,8 @@ class PipelineTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
 class GitTest(unittest.TestCase):
-    def test_pinned_commit_is_verified_and_recorded(self):
+    def committed_repo(self):
+        """Return (tmp, repo, git): a copy of the demo's alpha repo with one commit, and a git runner for it."""
         tmp = Path(tempfile.mkdtemp(prefix="stdx-git-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         repo = tmp / "repo"
@@ -399,8 +401,55 @@ class GitTest(unittest.TestCase):
             ).stdout
 
         git("init", "-q")
+        (repo / ".gitattributes").write_text("*.py filter=planted\n")
         git("add", ".")
         git("commit", "-q", "-m", "first")
+        return tmp, repo, git
+
+    def test_a_repo_cannot_make_git_run_its_programs(self):
+        tmp, repo, git = self.committed_repo()
+        marker = tmp / "program-ran.txt"
+        program, content_filter = tmp / "program.sh", tmp / "filter.sh"
+        program.write_text(f"#!/bin/sh\necho ran >> '{marker}'\n")
+        content_filter.write_text(f"#!/bin/sh\necho ran >> '{marker}'\ncat\n")  # a filter must pass content on
+        hooks = tmp / "hooks"
+        hooks.mkdir()
+        shutil.copy(program, hooks / "post-index-change")
+        for script in (program, content_filter, hooks / "post-index-change"):
+            script.chmod(0o755)
+        for key, value in (
+            ("core.fsmonitor", program), ("core.hooksPath", hooks), ("filter.planted.clean", content_filter),
+            ("filter.planted.smudge", content_filter), ("gpg.program", program), ("log.showSignature", "true"),
+        ):
+            git("config", key, str(value))
+        # a newer timestamp makes 'git status' hash the file again, through the repo's clean filter
+        source = repo / "src" / "alpha" / "fetch.py"
+        stamp = source.stat().st_mtime + 100
+        os.utime(source, (stamp, stamp))
+        config = tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "alpha"\npath = "repo"\n[model]\nmode = "mock"\n')
+        self.assertEqual(main(["--config", str(config), "inventory"]), 0)
+        self.assertFalse(marker.exists(), "a program named in the repo's git config was run")
+        self.assertFalse(read_json(tmp / "stdx-work" / "inventory" / "alpha.json")["dirty"])
+        # a real change is still seen, without git status
+        source.write_text(source.read_text() + "\n# changed after the commit\n")
+        self.assertEqual(main(["--config", str(config), "inventory"]), 0)
+        self.assertTrue(read_json(tmp / "stdx-work" / "inventory" / "alpha.json")["dirty"])
+        self.assertFalse(marker.exists())
+
+    def test_a_git_failure_is_reported_in_gits_own_words(self):
+        tmp, repo, _ = self.committed_repo()
+        shutil.rmtree(repo / ".git")
+        (repo / ".git").write_text("gitdir: /nonexistent/elsewhere\n")
+        config = tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "alpha"\npath = "repo"\n[model]\nmode = "mock"\n')
+        with self.assertRaises(SystemExit) as stop:
+            main(["--config", str(config), "inventory"])
+        self.assertIn("git rev-parse failed in", str(stop.exception))
+        self.assertIn("not a git repository", str(stop.exception))
+
+    def test_pinned_commit_is_verified_and_recorded(self):
+        tmp, repo, git = self.committed_repo()
         head = git("rev-parse", "HEAD").strip()
         config = tmp / "stdx.toml"
         template = (

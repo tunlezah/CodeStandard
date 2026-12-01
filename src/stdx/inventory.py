@@ -1,5 +1,7 @@
 """Stage 1. Inventory: every candidate file in each repo, classified, hashed and marked in or out of scope."""
 
+import hashlib
+import os
 import re
 import subprocess
 import time
@@ -62,11 +64,62 @@ TOOL_FILES = {
 PYPROJECT_TOOLS = ("black", "ruff", "isort", "mypy", "pylint", "flake8", "pytest", "bandit")
 CI_NAMES = (".gitlab-ci.yml", "Jenkinsfile", ".pre-commit-config.yaml")
 MAX_BYTES = 1_000_000
+# A repo's own .git/config can name programs that git runs: a file system monitor, hooks, a signature
+# checker. These settings switch each of them off for every git command stdx runs.
+GIT_SAFE = (
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=" + os.devnull,
+    "-c", "log.showSignature=false",
+    "--no-optional-locks",
+)
+GIT_TIMEOUT_S = 300
 
 
 def git(root, *args):
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+    """Return the output of one read-only git command, run so that the repo's config cannot start a program."""
+    command = ["git", *GIT_SAFE, "-C", str(root), *args]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=True, env=env, timeout=GIT_TIMEOUT_S)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"git {args[0]} failed in {root}:\n{error.stderr.strip() or error}")
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"git {args[0]} in {root} did not finish in {GIT_TIMEOUT_S} seconds; check the repository")
     return done.stdout
+
+
+def _blob_id(data, digest_length):
+    """Return git's object id for file content, in the hash the repo uses."""
+    algorithm = "sha256" if digest_length == 64 else "sha1"
+    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def is_dirty(root):
+    """Return True when the files on disk differ from the commit at HEAD.
+
+    The content is hashed here and compared with 'git ls-tree'. 'git status' is not used: it runs
+    the clean filters named in the repo's own config. Files too large to be read as evidence are
+    not hashed.
+    """
+    tracked = {}
+    for record in git(root, "ls-tree", "-r", "-z", "HEAD").split("\0"):
+        if record:
+            (mode, kind, digest), path = record.split("\t", 1)[0].split(), record.split("\t", 1)[1]
+            tracked[path] = (mode, kind, digest)
+    if set(_list_paths(root)) != set(tracked):
+        return True
+    for path, (mode, kind, digest) in tracked.items():
+        full = Path(root) / path
+        if kind != "blob":
+            continue
+        if mode == "120000":
+            if not full.is_symlink() or _blob_id(os.readlink(full).encode(), len(digest)) != digest:
+                return True
+        elif full.is_symlink() or not full.is_file():
+            return True
+        elif full.stat().st_size <= MAX_BYTES and _blob_id(full.read_bytes(), len(digest)) != digest:
+            return True
+    return False
 
 
 def is_git(root):
@@ -157,9 +210,12 @@ def inventory_repo(cfg, repo):
                 "check out the pinned commit first"
             )
         info["commit"] = head
-        info["dirty"] = bool(git(root, "status", "--porcelain").strip())
+        info["dirty"] = is_dirty(root)
         if info["dirty"]:
-            log(f"warning: repo {repo['name']} has uncommitted changes; the run is not reproducible")
+            log(
+                f"warning: repo {repo['name']} differs from its commit (uncommitted changes, or files rewritten "
+                "on checkout such as line endings); the run is not reproducible"
+            )
         changes = last_changes(root)
         if cfg["recency_months"]:
             head_time = int(git(root, "log", "-1", "--format=%ct").strip())
