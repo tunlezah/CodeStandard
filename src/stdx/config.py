@@ -6,6 +6,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .util import read_text
 
@@ -67,6 +68,8 @@ DEFAULTS = {
         "consensus_repos": 0.80,
         "majority_repos": 0.50,
         "min_evidence_units": 10,
+        "min_files_per_repo": 3,
+        "min_evidence_share": 0.20,
         "promote_min_files": 5,
         "promote_min_repos": 2,
         "rare_max_files": 3,
@@ -84,6 +87,7 @@ DEFAULTS = {
         "api_key_env": "STDX_API_KEY",
         "concurrency": 4,
         "timeout_s": 300,
+        "proxy": "",
     },
     "paths": {"questions": "", "prompts_dir": "", "avoid_seeds": ""},
 }
@@ -109,7 +113,7 @@ def _merge(base, extra):
 
 
 def load_config(path):
-    """Read a .toml or .json config (or .yaml when PyYAML is installed) and apply defaults."""
+    """Read a TOML or JSON config and apply defaults."""
     path = Path(path)
     if not path.exists():
         raise SystemExit(f"config not found: {path}")
@@ -117,14 +121,8 @@ def load_config(path):
         raw = tomllib.loads(read_text(path))
     elif path.suffix == ".json":
         raw = json.loads(read_text(path))
-    elif path.suffix in (".yaml", ".yml"):
-        try:
-            import yaml
-        except ImportError:
-            raise SystemExit("YAML config needs PyYAML; use .toml or .json for a dependency-free run")
-        raw = yaml.safe_load(read_text(path))
     else:
-        raise SystemExit(f"unsupported config type: {path.suffix}")
+        raise SystemExit(f"unsupported config type: {path.suffix}; use TOML or JSON (standard library only)")
     cfg = _merge(copy.deepcopy(DEFAULTS), raw)
     validate_config(cfg, path)
     return cfg
@@ -137,6 +135,27 @@ def validate_config(cfg, path):
             errors.append(f"{key} must be one of {sorted(allowed)} (got {cfg[key]!r})")
     if cfg["model"]["mode"] not in MODEL_MODES:
         errors.append(f"model.mode must be one of {sorted(MODEL_MODES)}")
+    proxy = cfg["model"].get("proxy", "")
+    if proxy:
+        parsed_proxy = urlsplit(proxy)
+        if (
+            parsed_proxy.scheme not in ("http", "https")
+            or not parsed_proxy.hostname
+            or parsed_proxy.username
+            or parsed_proxy.password
+            or parsed_proxy.query
+        ):
+            errors.append("model.proxy must be an http(s) URL without embedded credentials or query parameters")
+    endpoint = cfg["model"].get("endpoint", "")
+    parsed_endpoint = urlsplit(endpoint)
+    if (
+        parsed_endpoint.scheme not in ("http", "https")
+        or not parsed_endpoint.hostname
+        or parsed_endpoint.username
+        or parsed_endpoint.password
+        or parsed_endpoint.query
+    ):
+        errors.append("model.endpoint must be an http(s) URL without embedded credentials or query parameters")
     if not cfg["repos"]:
         errors.append("at least one [[repos]] entry is required")
     names = set()
@@ -159,9 +178,15 @@ def validate_config(cfg, path):
     for lens in cfg["lenses"]:
         if lens not in LENS_NAMES:
             errors.append(f"unknown lens {lens!r}")
-    for key in ("repo_follows", "consensus_repos", "majority_repos", "stage_stop_reject_rate", "stable_share"):
+    for key in (
+        "repo_follows", "consensus_repos", "majority_repos", "stage_stop_reject_rate", "stable_share",
+        "min_evidence_share",
+    ):
         if not 0 <= cfg["thresholds"][key] <= 1:
             errors.append(f"thresholds.{key} must be between 0 and 1")
+    for key in ("min_evidence_units", "min_files_per_repo"):
+        if not isinstance(cfg["thresholds"][key], int) or cfg["thresholds"][key] < 1:
+            errors.append(f"thresholds.{key} must be a positive integer")
     if errors:
         raise SystemExit("config errors:\n  " + "\n  ".join(errors))
 

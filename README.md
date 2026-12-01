@@ -7,8 +7,9 @@ It is built for small models with small context windows. Scripts measure and cou
 answers closed questions about a few files at a time, and every answer must cite a line that a script
 then checks.
 
-**Status: version 0.1.** The whole pipeline runs and is tested with a built-in mock model. It has not
-yet been run against a real model. Do the pilot in `docs/pilot.md` before trusting any output.
+**Status: pilot not yet complete.** The pipeline and its offline evaluation fixtures run with the built-in
+mock model. It has not been run against a real model or representative private repositories. Do the pilot
+in `docs/pilot.md` before relying on model-read findings.
 
 ## Runs fully offline
 
@@ -23,7 +24,7 @@ From the project root:
 
 ```sh
 python3 -m unittest discover -s tests -t .          # 53 tests, about 3 seconds
-bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
+python3 bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
 less examples/demo/work/out/CODING_STANDARD.md
 ```
 
@@ -32,17 +33,17 @@ standing and examples, the avoid list, deviations, open decisions and declared r
 
 ## Run it on real repositories
 
-1. `bin/stdx init stdx.toml`, then edit the file. Six entries are marked `DECIDE`; `docs/decisions.md` explains them.
-2. `bin/stdx plan --dry-run` after `inventory` and `measure` to see the call count before sending anything.
+1. `python3 bin/stdx init stdx.toml`, then edit the file. Six entries are marked `DECIDE`; `docs/decisions.md` explains them.
+2. `python3 bin/stdx plan --dry-run` after `inventory` and `measure` to see the call count before sending anything.
 3. Do the pilot (`docs/pilot.md`) on one repo and two lenses.
-4. `bin/stdx run-all`. It stops at each checkpoint and tells you what to read.
+4. `python3 bin/stdx run-all`. It stops at each checkpoint and tells you what to read.
 
 ```sh
-bin/stdx --config stdx.toml run-all     # stops at Checkpoint A
-bin/stdx --config stdx.toml approve A
-bin/stdx --config stdx.toml resume      # model calls, tallies; stops at Checkpoint B
-bin/stdx --config stdx.toml approve B
-bin/stdx --config stdx.toml resume      # drafts and renders the standard
+python3 bin/stdx --config stdx.toml run-all     # stops at Checkpoint A
+python3 bin/stdx --config stdx.toml approve A
+python3 bin/stdx --config stdx.toml resume      # model calls, tallies; stops at Checkpoint B
+python3 bin/stdx --config stdx.toml approve B
+python3 bin/stdx --config stdx.toml resume      # drafts and renders the standard
 ```
 
 `resume` never repeats a finished model call. Outputs land in `<workdir>/out/`:
@@ -64,12 +65,18 @@ bin/stdx --config stdx.toml resume      # drafts and renders the standard
 | `status` | Show what exists in the working directory. |
 | `check` | Validate working files against `src/stdx/schemas/` and cross-check ids. |
 | `audit-sample -n 30` | Write model answers with their code lines for hand-checking. |
+| `evaluate --fixtures FILE.jsonl` | Score reviewed raw-answer cases by language and question; no model call. |
+| `seed-compare --workdirs DIR...` | Compare sampled files and standings across completed, independently seeded runs. |
+| `policy-init` | Create pending owner-review records from settled findings; approves nothing. |
+| `policy-check` | Validate `policy/rules.json`, including owner decisions and enforcement declarations. |
+| `policy-render` | Generate `APPROVED_POLICY.md` and `AGENTS.md` from accepted rules only. |
+| `conform --target-repo PATH` | Run named blocking checks; advisory rules are reported separately and never block. |
 
 Options, accepted before or after the command: `--config`, `--workdir`, `--repo`, `--limit`, `--dry-run`,
 `--fail-on-rejects`, `--export-report DIR`, `--no-checkpoints`, `--from-stage`, `--verbose`.
 
-Exit codes: 0 done, 3 reject rate above the stage stop, 4 `check` found problems, 10 waiting at a
-checkpoint, 11 waiting for answers in `files` mode.
+Exit codes: 0 done, 1 conformance findings, 3 reject rate above the stage stop, 4 `check` found problems,
+10 waiting at a checkpoint, 11 waiting for answers in `files` mode, 12 failed or unanswered model calls.
 
 ## Where things are
 
@@ -88,5 +95,7 @@ checkpoint, 11 waiting for answers in `files` mode.
 
 ## What it does not do
 
-It records what code shows, not why, and not whether the practice is good. Review rules, test strategy,
-security process, operations and architecture policy are out of scope; `docs/review-response.md` lists them.
+Source observations do not establish review, release, security process, operations or other policy. See
+`docs/scope-decisions.md` for owner input that remains open. Observed findings become enforceable policy
+only after an owner records a decision in the separate policy file. Only the built-in Python naming and
+line-length checks currently block conformance; other accepted rules remain advisory.

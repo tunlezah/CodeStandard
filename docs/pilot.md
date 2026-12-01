@@ -5,6 +5,11 @@ batch size to use. Budget: about 40 model calls and an hour of hand-checking.
 
 ## Steps
 
+The repository also carries reviewed parser-answer fixtures. Run
+`python3 bin/stdx evaluate --fixtures tests/data/reviewed_answers.jsonl` to check the evaluation path offline.
+These fixtures test scoring behavior; they are not observations from a real model or representative
+private repositories.
+
 1. Copy the example config. List **one** production repo. Set:
 
    ```toml
@@ -20,25 +25,30 @@ batch size to use. Budget: about 40 model calls and an hour of hand-checking.
 
    ```sh
    W="--config pilot.toml --workdir pilot-15k"
-   bin/stdx $W inventory
-   bin/stdx $W measure
-   bin/stdx $W plan
+   python3 bin/stdx $W inventory
+   python3 bin/stdx $W measure
+   python3 bin/stdx $W plan
    less pilot-15k/checkpoints/A_review.md
    ```
 
 3. Send round 1 and read the reject rate it prints:
 
    ```sh
-   bin/stdx $W observe-r1
+   python3 bin/stdx $W observe-r1
    ```
 
-4. Write 30 accepted answers out for checking:
+4. Write 30 responses out for checking (the seeded sample can contain accepted answers, `NA`,
+   "not present", and question/unit pairs still unanswered after retry):
 
    ```sh
-   bin/stdx $W audit-sample -n 30
+   python3 bin/stdx $W audit-sample -n 30
    ```
 
-   Open `pilot-15k/out/audit_sample.csv`. For each row, read the code line and mark whether the answer is right.
+   Open `pilot-15k/out/audit_sample.csv`. Use `qid` and `unit_id` to identify each case. Read the code
+   shown for answered rows, then fill `correct (y/n)` for every row. Treat an `NA` as correct only when
+   the evidence genuinely does not support any option; treat "not present" as correct only when the
+   construct is absent from the cited unit. A missing response is not correct. Rerun `render` after
+   saving verdicts; `out/run_report.md` reports audited accuracy by question and language.
 
 5. Repeat steps 2 to 4 with `code_tokens` at 30000 and 60000, each in its own `--workdir`.
 
@@ -46,7 +56,8 @@ batch size to use. Budget: about 40 model calls and an hour of hand-checking.
 
 ## Reading the results
 
-- `obs/rejects.jsonl` gives every refused line with its reason. The reasons point at the fix.
+- `obs/rejects.jsonl` gives every refused line with its reason. The report lists reject reasons and
+  unanswered pairs; the audit table reports accuracy only for human-reviewed responses.
 - Mostly `anchor not on line`: the model is inventing evidence. Lower `max_units` and `max_questions`.
 - Mostly `not a finding line`: the model is writing prose. Check the endpoint is not adding a chat template twice, and lower `max_output_tokens` only if answers are being cut off.
 - Mostly `unknown option`: the model is paraphrasing options. Shorten option names in the bank.
@@ -54,3 +65,7 @@ batch size to use. Budget: about 40 model calls and an hour of hand-checking.
 
 The 5% and 27-of-30 thresholds, and the 10% stage stop in the config, are starting points. Adjust them
 once you have seen your model's behaviour.
+
+The demo model and demo repositories are test fixtures, not a pilot. Do not report their output as
+real-model accuracy. Record actual endpoint, repository commits, reject counts, audited verdicts, and
+the selected call size in `docs/pilot-results.md` only after the human review is complete.

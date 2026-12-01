@@ -4,19 +4,33 @@ Only the rule title, rule sentence and 'in practice' sentence come from a model.
 example, deviation and label is written here from the tallies.
 """
 
+import csv
 import platform
+import re
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 
 from . import __version__
 from .avoid import decided_avoid
 from .config import LENS_NAMES
 from .inventory import in_scope, load_inventories
 from .tally import decided_tallies, load_decisions, rule_items
-from .util import md_cell, now_iso, read_json, read_jsonl, sha256_bytes, sha256_file, short_hash, write_json, write_text
+from .util import (
+    md_cell,
+    md_text,
+    now_iso,
+    read_json,
+    read_jsonl,
+    redact_secrets,
+    sha256_bytes,
+    sha256_file,
+    short_hash,
+    write_json,
+    write_text,
+)
 
 STRENGTH = {
-    "consensus": "Team-wide practice",
+    "consensus": "Consensus practice under the configured threshold",
     "majority": "Common practice, with exceptions",
     "decided": "Decided by the team at Checkpoint B",
 }
@@ -44,16 +58,25 @@ def count(n, word):
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
+def code_fence(text):
+    """Return a tilde fence longer than every run in the embedded code."""
+    longest = max((len(match.group()) for match in re.finditer(r"~+", text)), default=0)
+    return "~" * max(3, longest + 1)
+
+
 def _standing_line(lang, entry, stable_share):
     where = "all repos" if lang == "all" else lang
     source = SOURCE_TEXT.get(tuple(entry["sources"]), "from mixed sources")
     text = (
-        f"{where}: {entry['standing']}, {entry['repos_following']} of {entry['repos_with_evidence']} repos, "
-        f"{entry['files_following']} of {count(entry['files_with_evidence'], 'file')} with evidence ({source})."
+        f"{where}: {entry['standing']}, {entry['repos_following']} of {entry['production_repos']} production repos "
+        f"follow it ({entry['repos_with_evidence']} supplied evidence); {entry['files_following']} of "
+        f"{count(entry['files_with_evidence'], 'file')} with evidence ({source})."
     )
     flags = []
     if entry["repos_with_evidence"] == 1:
         flags.append("Observed in only one repository.")
+    if entry["repos_with_evidence"] < entry["production_repos"]:
+        flags.append("Some production repositories supplied no evidence for this finding.")
     if entry["stability"] is not None and entry["stability"] < stable_share:
         flags.append(f"Unstable: holds in {pct(entry['stability'])} of resamples.")
     if entry["weighting_sensitive"]:
@@ -63,11 +86,12 @@ def _standing_line(lang, entry, stable_share):
 
 def _rule_block(item, text, cfg, multi_lang):
     suffix = f" ({item['scope']})" if multi_lang and item["scope"] != "all" else ""
-    title = text["title"] if text else item["practice"]
+    title = md_text(text["title"] if text else item["practice"])
     lines = [f"#### {item['qid']} {title}{suffix}", ""]
-    lines.append(f"- **Rule.** {text['rule'] if text else 'Observed practice: ' + item['practice'] + '.'}")
+    rule_text = md_text(text["rule"]) if text else "Observed practice: " + md_text(item["practice"]) + "."
+    lines.append(f"- **Rule.** {rule_text}")
     if text and text["detail"]:
-        lines.append(f"- **In practice.** {text['detail']}")
+        lines.append(f"- **In practice.** {md_text(text['detail'])}")
     stable = cfg["thresholds"]["stable_share"]
     weakest = min((e["stability"] for e in item["members"].values() if e["stability"] is not None), default=None)
     strength = STRENGTH[item["standing"]]
@@ -86,7 +110,14 @@ def _rule_block(item, text, cfg, multi_lang):
                 f"{count(entry['file_deviations'], 'single file')} in conforming repos, listed in deviations.csv"
             )
     lines.append(f"- **Deviations.** {'; '.join(deviations) or 'None observed'}.")
-    lines.append(f"- **Why.** {item['why'] or 'Not recorded.'}")
+    lines.append(f"- **Why.** {md_text(item['why'] or 'Not recorded.')}")
+    for lang, entry in item["members"].items():
+        support = []
+        for row in entry.get("support", []):
+            roles = ", ".join(row["roles"]) or "unknown role"
+            areas = ", ".join(row["areas"]) or "no configured area"
+            support.append(f"{md_text(row['repo'])} ({md_text(roles)}; areas: {md_text(areas)})")
+        lines.append(f"- **Evidence scope ({lang}).** {', '.join(support) or 'No repository support recorded.'}")
     if text and text.get("auto"):
         lines.append(
             "- **Note.** The rule text above was filled in by script because the model's text failed its checks."
@@ -94,10 +125,13 @@ def _rule_block(item, text, cfg, multi_lang):
     evidence = [(lang, ev) for lang, entry in item["members"].items() for ev in entry["evidence"]]
     if evidence and cfg["evidence"] != "none":
         lang, ev = evidence[0]
-        lines += ["", f"Example: `{ev['repo']}/{ev['path']}:{ev['line']}`"]
+        source_path = md_text(f"{ev['repo']}/{ev['path']}:{ev['line']}")
+        lines += ["", f"Example: {source_path}"]
         if cfg["evidence"] == "snippets":
             fence = "" if lang == "all" else lang
-            lines += ["", f"~~~{fence}", ev["text"], "~~~"]
+            snippet = redact_secrets(ev["text"])
+            delimiter = code_fence(snippet)
+            lines += ["", f"{delimiter}{fence}", snippet, delimiter]
     return lines + [""]
 
 
@@ -111,7 +145,7 @@ def render_standard(ctx):
     inventories = load_inventories(ctx)
     code_langs = [lang for lang in tallies["languages"] if lang != "all"]
     multi_lang = len(code_langs) > 1
-    out = [f"# {cfg['team']} Coding Standard", ""]
+    out = [f"# {md_text(cfg['team'])} Coding Standard", ""]
     if cfg["purpose"] == "descriptive":
         out += [
             "> **Status: DRAFT. This document describes; it does not prescribe.**",
@@ -134,12 +168,17 @@ def render_standard(ctx):
         "## How to read this",
         "",
         f"- A repo **follows** a practice when at least {pct(th['repo_follows'])} of its files with evidence use it.",
-        f"- **Consensus**: at least {pct(th['consensus_repos'])} of repos follow the practice. One repo, one vote.",
+        f"- **Consensus**: at least {pct(th['consensus_repos'])} of all production repos follow the practice. "
+        "A repo needs the configured minimum evidence to vote; a missing vote does not count as support. "
+        "One repo, one vote.",
         f"- **Majority**: more than {pct(th['majority_repos'])} of repos follow it; "
         "the others are listed as deviations.",
         "- **Open decision**: repos are split; no rule is stated.",
-        f"- A question needs evidence from at least {th['min_evidence_units']} files, or it is left to Appendix B.",
-        f"- **Stable** means the same result in at least {pct(th['stable_share'])} of 100 resamples of the files.",
+        f"- A question needs evidence from at least {th['min_evidence_units']} files, at least "
+        f"{pct(th['min_evidence_share'])} of asked model files, and each voting repo needs "
+        f"at least {th['min_files_per_repo']} files, or it is left to Appendix B.",
+        f"- **Stable** means the same result in at least {pct(th['stable_share'])} of 100 resamples of files "
+        "that already supplied evidence; this does not measure model correctness or alternate samples.",
         "- Counts for model-read questions are estimates from a sample. "
         "Script-counted questions cover every in-scope file.",
         "- These thresholds are configuration, not statistics. Changing them changes the standings.",
@@ -199,7 +238,9 @@ def render_standard(ctx):
                 or "none"
             )
             what = f"{a['what']} ({a['lang']})" if a["lang"] != "all" else a["what"]
-            out.append(f"| {md_cell(what)} | {tag} | {md_cell(a['basis'])} | {result} | {md_cell(exceptions)} |")
+            out.append(
+                f"| {md_cell(what)} | {md_cell(tag)} | {md_cell(a['basis'])} | {result} | {md_cell(exceptions)} |"
+            )
     else:
         out.append("Nothing was found.")
     out += [
@@ -313,7 +354,9 @@ def render_standard(ctx):
     ]
     out += ["", "## Appendix B. Not enough evidence", ""]
     thin = [
-        f"{qid} ({lang}): {e['question']} {count(e['files_with_evidence'], 'file')}"
+        f"{qid} ({lang}): {e['question']} — {e['files_with_evidence']} of {e.get('files_asked', 0)} asked files "
+        f"gave positive evidence ({pct(e.get('evidence_share', 0))}); {e.get('na_answers', 0)} NA and "
+        f"{e.get('not_present_answers', 0)} not-present answers"
         for lang, entries in sorted(tallies["languages"].items())
         for qid, e in sorted(entries.items())
         if e["standing"] == "insufficient"
@@ -332,7 +375,7 @@ def render_standard(ctx):
         for c in read_jsonl(ctx.p("clusters/clusters.jsonl"))
         if c["kind"] == "practice" and c["statement"] != "MISC" and c["statement"] not in promoted
     ]
-    out += [f"- {c['statement']} ({c['files']} files, {c['repos']} repos)" for c in loose] or ["None."]
+    out += [f"- {md_text(c['statement'])} ({c['files']} files, {c['repos']} repos)" for c in loose] or ["None."]
     research = [
         (lang, qid, e)
         for lang, entries in sorted(tallies["languages"].items())
@@ -356,7 +399,8 @@ def render_standard(ctx):
         "",
         "## Appendix E. Not covered by this standard",
         "",
-        "The question bank looks only at what can be seen in source files. These areas need their own guidance:",
+        "The question bank looks only at what can be seen in source files. No policy is inferred for these areas; "
+        "they need owner input or separate checks (see `docs/scope-decisions.md`):",
         "",
     ]
     out += [f"- {line}" for line in NOT_COVERED] + [""]
@@ -408,12 +452,32 @@ def write_report(ctx, manifest):
     tallies = read_json(ctx.p("tallies/tallies.json"))
     rules = read_jsonl(ctx.p("draft/rules.jsonl"))
     candidates = read_jsonl(ctx.p("avoid/candidates.jsonl"))
+    units = {u["unit_id"]: u for u in read_jsonl(ctx.p("plan/units.jsonl"))}
+    calls_by_id = {call["call_id"]: call for call in calls}
+    covered = {
+        (answer["unit_id"], answer["qid"]) for answer in read_jsonl(ctx.p("obs/answers.jsonl"))
+    }
+    missing_by_question = defaultdict(set)
+    unanswered_by_round = defaultdict(set)
+    for row in done.values():
+        for unit_id, qid in row["missing"]:
+            if (unit_id, qid) in covered:
+                continue
+            unit = units.get(unit_id)
+            if unit:
+                missing_by_question[(unit["lang"], qid)].add((unit_id, qid))
+                call = calls_by_id.get(row["call_id"])
+                if call:
+                    unanswered_by_round[call["round"]].add((unit_id, qid))
+    rejected_by_question = Counter(
+        (row.get("lang", ""), row.get("qid", "")) for row in rejects if row.get("lang") and row.get("qid")
+    )
     out = [
         "# Run report",
         "",
         f"- Generated: {manifest['generated']}",
         f"- Tool: stdx {__version__}, Python {manifest['python']}",
-        f"- Model: {manifest['model']['name'] or '(none)'} via {manifest['model']['mode']}",
+        f"- Model: {md_text(manifest['model']['name'] or '(none)')} via {md_text(manifest['model']['mode'])}",
         f"- Prompts hash: {manifest['prompts_hash']}",
         f"- Seed: {manifest['seed']}",
         "",
@@ -430,16 +494,17 @@ def write_report(ctx, manifest):
         "",
         "## Model calls",
         "",
-        "| Round | Planned | Answered | Lines accepted | Lines rejected | Reject rate |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Round | Planned | Answered | Lines accepted | Lines rejected | Reject rate | Unanswered pairs |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for round_ in (1, 2):
         planned = [c for c in calls if c["round"] == round_]
         answered = [done[c["call_id"]] for c in planned if c["call_id"] in done]
         accepted = sum(d["accepted"] for d in answered)
         rejected = sum(d["rejected"] for d in answered)
+        unanswered = len(unanswered_by_round[round_])
         rate = pct(rejected / (accepted + rejected)) if accepted + rejected else "n/a"
-        out.append(f"| {round_} | {len(planned)} | {len(answered)} | {accepted} | {rejected} | {rate} |")
+        out.append(f"| {round_} | {len(planned)} | {len(answered)} | {accepted} | {rejected} | {rate} | {unanswered} |")
     reasons = Counter(r["reason"] for r in rejects)
     out += [
         "",
@@ -447,6 +512,67 @@ def write_report(ctx, manifest):
         + (", ".join(f"{reason} {n}" for reason, n in reasons.most_common()) or "none")
         + ".",
     ]
+    if missing_by_question:
+        out += ["", "Unanswered question/unit pairs by language and question: "]
+        out.append(
+            ", ".join(
+                f"{lang}:{qid} {len(pairs)}" for (lang, qid), pairs in sorted(missing_by_question.items())
+            )
+            + "."
+        )
+    quality_keys = set(missing_by_question) | set(rejected_by_question)
+    quality_keys.update(
+        (lang, qid) for lang, entries in tallies["languages"].items() for qid in entries
+    )
+    if quality_keys:
+        out += [
+            "",
+            "## Evidence quality by language and question",
+            "",
+            "Positive evidence excludes NA and not-present answers. Rejects count refused answer lines; "
+            "missing counts unanswered pairs.",
+            "",
+            "| Language | Question | Asked files | Positive evidence | NA | Not present | Rejects | Missing |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for lang, qid in sorted(quality_keys):
+            entry = tallies["languages"].get(lang, {}).get(qid, {})
+            out.append(
+                f"| {md_cell(lang)} | {md_cell(qid)} | {entry.get('files_asked', 0)} | "
+                f"{entry.get('files_with_evidence', 0)} | {entry.get('na_answers', 0)} | "
+                f"{entry.get('not_present_answers', 0)} | {rejected_by_question[(lang, qid)]} | "
+                f"{len(missing_by_question[(lang, qid)])} |"
+            )
+    audit_path = ctx.p("out/audit_sample.csv")
+    if audit_path.exists():
+        reviewed = Counter()
+        audit_statuses = Counter()
+        with open(audit_path, newline="", encoding="utf-8") as handle:
+            for row in csv.DictReader(handle):
+                audit_statuses[row.get("status", "")] += 1
+                verdict = row.get("correct (y/n)", "").strip().lower()
+                if verdict not in ("y", "n"):
+                    continue
+                key = (row.get("lang", ""), row.get("qid", ""))
+                reviewed[key + ("reviewed",)] += 1
+                reviewed[key + ("correct",)] += verdict == "y"
+        out += [
+            "", "## Human-reviewed answer audit", "",
+            "Accuracy applies only to rows with a y/n verdict; it is not model confidence.", "",
+        ]
+        if reviewed:
+            out += ["| Language | Question | Reviewed | Correct | Accuracy |", "| --- | --- | --- | --- | --- |"]
+            for lang, qid in sorted({(k[0], k[1]) for k in reviewed}):
+                total = reviewed[(lang, qid, "reviewed")]
+                correct = reviewed[(lang, qid, "correct")]
+                out.append(f"| {lang} | {qid} | {total} | {correct} | {pct(correct / total)} |")
+        else:
+            out.append("No audit verdicts recorded yet. Fill the correct (y/n) column and rerun render.")
+        out.append(
+            "Audit sample response types: "
+            + (", ".join(f"{k} {v}" for k, v in sorted(audit_statuses.items())) or "none")
+            + "."
+        )
     standings = Counter(e["standing"] for entries in tallies["languages"].values() for e in entries.values())
     out += [
         "",

@@ -11,6 +11,17 @@ from .util import fill, log, read_text, short_hash, write_text
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
 
 
+def completion_text(data):
+    """Return non-empty assistant content or raise when the endpoint returned an unusable completion."""
+    choice = data["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise ValueError("model response was truncated at the output token limit; increase call.max_output_tokens")
+    content = choice.get("message", {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("model endpoint returned empty content; check the endpoint response format")
+    return content
+
+
 class HttpModel:
     """Calls POST {endpoint}/chat/completions with the standard library only."""
 
@@ -19,6 +30,9 @@ class HttpModel:
         self.call = ctx.cfg["call"]
         if not self.cfg["name"]:
             raise SystemExit("model.name is empty; set it in the config")
+        proxy = self.cfg.get("proxy", "")
+        proxies = {"http": proxy, "https": proxy} if proxy else {}
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
 
     def complete(self, system, user, meta):
         body = json.dumps(
@@ -38,12 +52,13 @@ class HttpModel:
         )
         for attempt in range(3):
             try:
-                with urllib.request.urlopen(request, timeout=self.cfg["timeout_s"]) as response:
+                with self.opener.open(request, timeout=self.cfg["timeout_s"]) as response:
                     data = json.load(response)
-                return data["choices"][0]["message"]["content"] or ""
+                return completion_text(data)
             except urllib.error.HTTPError as error:
                 if error.code not in RETRY_STATUS or attempt == 2:
-                    raise
+                    body = error.read().decode("utf-8", errors="replace")[:1000]
+                    raise RuntimeError(f"model endpoint HTTP {error.code}: {body or error.reason}") from error
             except (urllib.error.URLError, TimeoutError):
                 if attempt == 2:
                     raise
@@ -65,7 +80,8 @@ class FilesModel:
         call_id = meta["id"]
         answer = self.ctx.p(f"calls/out/{call_id}.txt")
         if answer.exists():
-            return read_text(answer)
+            content = read_text(answer)
+            return content if content.strip() else None
         prompt = self.ctx.p(f"calls/in/{call_id}.txt")
         write_text(prompt, f"{system}\n\n{user}\n")
         wrapper = fill(self.ctx.prompt("agent_wrapper"), call_input_path=prompt, call_output_path=answer)
@@ -93,9 +109,14 @@ def cached_complete(ctx, model, stage, system, user, meta):
     path = ctx.p(f"{stage}/raw/{key}.txt")
     if path.exists():
         return read_text(path)
-    text = model.complete(system, user, {**meta, "stage": stage, "id": f"{stage}-{key}"})
+    try:
+        text = model.complete(system, user, {**meta, "stage": stage, "id": f"{stage}-{key}"})
+    except Exception as error:
+        raise SystemExit(f"{stage}: model call failed: {error}") from error
     if text is None:
         return None
+    if not text.strip():
+        raise SystemExit("model returned an empty response; it was not cached")
     write_text(path, text)
     log(f"{stage}: model call {key} done", verbose=True)
     return text

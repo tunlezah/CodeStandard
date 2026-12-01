@@ -70,7 +70,20 @@ def rebuild(ctx):
                     "call_id": call["call_id"],
                 }
             )
-        rejects += [{"call_id": call["call_id"], **r} for r in bad]
+        for reject in bad:
+            fields = reject["line"].split("|", 3)
+            tag = fields[1].strip().upper() if len(fields) > 1 and fields[0].startswith("A") else ""
+            qid = fields[2].strip() if len(fields) > 2 and fields[0].startswith("A") else ""
+            unit = tags.get(tag)
+            rejects.append(
+                {
+                    "call_id": call["call_id"],
+                    "lang": unit["lang"] if unit else "",
+                    "qid": qid,
+                    "unit_id": unit["unit_id"] if unit else "",
+                    **reject,
+                }
+            )
         done.append(
             {
                 "call_id": call["call_id"],
@@ -153,6 +166,9 @@ def run_observe(ctx, round_, limit=None, dry_run=False):
                 return "error"
             if text is None:
                 return "waiting"
+            if not text.strip():
+                log(f"observe: call {call['call_id']} returned empty content; it was not cached")
+                return "error"
             write_text(raw_path(ctx, call), text)
             return "called"
 

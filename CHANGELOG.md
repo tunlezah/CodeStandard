@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- Pilot audits now sample ordinary, `NA`, not-present, and unanswered model responses with question and
+  unit identifiers. Human verdicts are summarized by language and question in the run report.
+- Repository prompt data is escaped and common credential values are redacted; HTTP proxy use now requires
+  an explicit config value. YAML config loading is removed to preserve the standard-library-only contract.
+- Git LFS pointer files are excluded from source evidence, and a configured commit pin on a non-Git path
+  now fails with a corrective message.
+- Findings now show their repository, language, code roles and configured areas. Missing repository votes,
+  low answer coverage and low per-repository evidence cannot produce consensus.
+- Added a versioned owner-review policy format and explicit advisory versus blocking conformance output.
+- Added offline reviewed answer fixtures and `stdx evaluate` scores by language and question, including rejects,
+  missing answers, NA, and not-present answers. Fixture scores are not pilot results.
+- Run reports now show asked files, positive evidence, NA, not-present, rejected and missing responses by
+  language and question; parser refusals carry their resolved question context.
+- Added an explicit owner-input register for review, release, operations, security, accessibility and other
+  areas that source inspection cannot establish; the generated standard points to it.
+- Added `stdx seed-compare` for independently completed workdirs, reporting sampled-file overlap and changes
+  in shared question standings and winners.
+- Real-model validation remains incomplete; demo output is not pilot evidence.
+
 ## 0.1.0
 
 First version.

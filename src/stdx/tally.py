@@ -9,7 +9,8 @@ import tomllib
 from collections import Counter, defaultdict
 
 from .prompts import file_lines
-from .util import log, now_iso, read_json, read_jsonl, read_text, write_json
+from .inventory import load_inventories
+from .util import csv_safe, log, now_iso, read_json, read_jsonl, read_text, write_json
 
 RULE_STANDINGS = ("consensus", "majority", "decided")
 
@@ -24,17 +25,19 @@ def load_answers(ctx):
 def file_view(answers, absent):
     """{repo: {path: {option: answer}}} for one question.
 
-    A 'not there' option is dropped for a file that also shows a positive option, because
-    one chunk lacking a thing does not outweigh another chunk of the same file having it.
+    A 'not there' option never votes for a practice. One chunk lacking a thing does not outweigh
+    another chunk of the same file showing it, and absence alone is not a positive practice.
     """
     view = defaultdict(dict)
     for a in answers:
         view[a["repo"]].setdefault(a["path"], {}).setdefault(a["option"], a)
     for files in view.values():
-        for path, options in files.items():
-            positive = [o for o in options if o not in absent]
-            if positive and len(positive) < len(options):
-                files[path] = {o: options[o] for o in positive}
+        for path, options in list(files.items()):
+            positive = {o: answer for o, answer in options.items() if o not in absent}
+            if positive:
+                files[path] = positive
+            else:
+                del files[path]
     return view
 
 
@@ -44,6 +47,8 @@ def summarise(option_lists, follows):
     for options in option_lists:
         for option in options:
             weights[option] += 1 / len(options)
+    if not option_lists or not weights:
+        return {"files": 0, "options": {}, "top": None, "share": 0.0, "dominant": None}
     top, score = max(weights.items(), key=lambda kv: (kv[1], kv[0]))
     share = score / len(option_lists)
     return {
@@ -55,19 +60,25 @@ def summarise(option_lists, follows):
     }
 
 
-def team_standing(repo_lists, th, min_units, min_repos=1):
+def team_standing(repo_lists, th, min_units, min_repos=1, total_repos=None, min_files_per_repo=1):
     """Standing for one question. repo_lists maps repo -> list of per-file option lists.
 
     Returns (standing, winner, per_repo). One repo, one vote.
     """
     per_repo = {repo: summarise(lists, th["repo_follows"]) for repo, lists in repo_lists.items() if lists}
-    if sum(r["files"] for r in per_repo.values()) < min_units or len(per_repo) < min_repos:
+    eligible = {repo: row for repo, row in per_repo.items() if row["files"] >= min_files_per_repo}
+    denominator = total_repos if total_repos is not None else len(per_repo)
+    if (
+        sum(r["files"] for r in per_repo.values()) < min_units
+        or len(eligible) < min_repos
+        or denominator < 1
+    ):
         return "insufficient", None, per_repo
-    follow = Counter(r["dominant"] for r in per_repo.values() if r["dominant"])
+    follow = Counter(r["dominant"] for r in eligible.values() if r["dominant"])
     if not follow:
         return "split", None, per_repo
     winner, count = max(follow.items(), key=lambda kv: (kv[1], kv[0]))
-    share = count / len(per_repo)
+    share = count / denominator
     if share >= th["consensus_repos"]:
         return "consensus", winner, per_repo
     if share > th["majority_repos"]:
@@ -75,13 +86,17 @@ def team_standing(repo_lists, th, min_units, min_repos=1):
     return "split", None, per_repo
 
 
-def stability(repo_lists, th, min_units, min_repos, base, seed, rounds=100):
+def stability(
+    repo_lists, th, min_units, min_repos, base, seed, rounds=100, total_repos=None, min_files_per_repo=1
+):
     """Share of bootstrap resamples (files redrawn within each repo) that give the same result."""
     rng = random.Random(seed)
     same = 0
     for _ in range(rounds):
         redrawn = {repo: [rng.choice(lists) for _ in lists] for repo, lists in repo_lists.items() if lists}
-        standing, winner, _ = team_standing(redrawn, th, min_units, min_repos)
+        standing, winner, _ = team_standing(
+            redrawn, th, min_units, min_repos, total_repos, min_files_per_repo
+        )
         same += (standing, winner) == base
     return same / rounds
 
@@ -94,7 +109,15 @@ def _evidence(ctx, view, winner, limit=3):
             if answer and answer["line"] > 0:
                 lines = file_lines(ctx, repo, path)
                 text = lines[answer["line"] - 1] if answer["line"] <= len(lines) else ""
-                out.append({"repo": repo, "path": path, "line": answer["line"], "text": text.rstrip()[:200]})
+                out.append(
+                    {
+                        "repo": repo,
+                        "path": path,
+                        "line": answer["line"],
+                        "text": text.rstrip()[:200],
+                        "source": answer["source"],
+                    }
+                )
                 break
         if len(out) == limit:
             break
@@ -105,27 +128,74 @@ def run_tally(ctx):
     th = ctx.cfg["thresholds"]
     questions = {q["id"]: q for q in ctx.questions}
     production = [r["name"] for r in ctx.cfg["repos"] if r["tier"] == "production"]
+    inventories = load_inventories(ctx)
+    areas = {
+        (inv["repo"], file["path"]): file.get("areas", [])
+        for inv in inventories
+        for file in inv["files"]
+    }
     observed, declared, research = defaultdict(list), defaultdict(list), defaultdict(list)
+    response_counts = Counter()
+    response_sources = defaultdict(set)
     for a in load_answers(ctx):
-        if a["option"] == "NA" or a["qid"] not in questions:
+        if a["qid"] not in questions:
             continue
         if a["source"] == "doc":
-            declared[a["qid"]].append(a)
+            if a["option"] != "NA":
+                declared[a["qid"]].append(a)
         elif a["tier"] == "research":
-            research[(a["lang"], a["qid"])].append(a)
+            if a["option"] != "NA":
+                research[(a["lang"], a["qid"])].append(a)
         else:
-            observed[(a["lang"], a["qid"])].append(a)
+            key = (a["lang"], a["qid"])
+            response_counts[(a["lang"], a["qid"], a["option"])] += 1
+            response_sources[key].add(a["source"])
+            observed.setdefault(key, [])
+            if a["option"] != "NA":
+                observed[key].append(a)
 
     languages, deviations, conflicts = {}, [], {}
     for lang, qid in sorted(observed):
         q = questions[qid]
-        view = file_view(observed[(lang, qid)], q["absent"])
+        source_answers = observed[(lang, qid)]
+        view = file_view(source_answers, q["absent"])
         repo_lists = {repo: [sorted(options) for options in files.values()] for repo, files in view.items()}
         outline = q["applies_to"] == "outline"
         min_units = 1 if outline else th["min_evidence_units"]
-        min_repos = min(2, len(production)) if outline else 1
-        standing, winner, per_repo = team_standing(repo_lists, th, min_units, min_repos)
+        min_repos = min(2, len(production))
+        standing, winner, per_repo = team_standing(
+            repo_lists,
+            th,
+            min_units,
+            min_repos,
+            total_repos=len(production),
+            min_files_per_repo=th["min_files_per_repo"],
+        )
         pooled = summarise([options for lists in repo_lists.values() for options in lists], th["repo_follows"])
+        asked_files = set()
+        units = {u["unit_id"]: u for u in read_jsonl(ctx.p("plan/units.jsonl"))}
+        for call in read_jsonl(ctx.p("plan/calls.jsonl")):
+            if qid not in call["qids"] or call["round"] != 1:
+                continue
+            for unit_id in call["units"]:
+                unit = units.get(unit_id)
+                if unit and unit["lang"] == lang and unit["tier"] == "production":
+                    asked_files.add((unit["repo"], unit["path"]))
+        if not asked_files and q["source"] == "script":
+            for inv in inventories:
+                if inv["tier"] != "production":
+                    continue
+                for file in inv["files"]:
+                    if file["status"] != "in" or file["lang"] != lang:
+                        continue
+                    if q["applies_to"] in ("any", file["role"]) or (
+                        q["applies_to"] == "src" and file["role"] != "test"
+                    ):
+                        asked_files.add((inv["repo"], file["path"]))
+        evidence_share = pooled["files"] / len(asked_files) if asked_files else 0.0
+        insufficient_share = bool(asked_files) and evidence_share < th["min_evidence_share"]
+        if insufficient_share:
+            standing, winner = "insufficient", None
         entry = {
             "question": q["question"],
             "lens": q["lens"],
@@ -133,10 +203,16 @@ def run_tally(ctx):
             "winner": winner,
             "per_repo": per_repo,
             "repos_with_evidence": len(per_repo),
+            "production_repos": len(production),
+            "repos_with_vote": sum(1 for r in per_repo.values() if r["files"] >= th["min_files_per_repo"]),
             "files_with_evidence": pooled["files"],
+            "files_asked": len(asked_files),
+            "evidence_share": round(evidence_share, 3),
+            "na_answers": sum(response_counts[(lang, qid, o)] for o in ["NA"]),
+            "not_present_answers": sum(response_counts[(lang, qid, o)] for o in q["absent"]),
             "pooled_top": pooled["top"],
             "pooled_share": pooled["share"],
-            "sources": sorted({a["source"] for a in observed[(lang, qid)]}),
+            "sources": sorted(response_sources[(lang, qid)]),
             "repos_following": 0,
             "files_following": 0,
             "file_deviations": 0,
@@ -144,13 +220,28 @@ def run_tally(ctx):
             "weighting_sensitive": False,
             "stability": None,
             "evidence": [],
+            "support": [
+                {
+                    "repo": repo,
+                    "roles": sorted({answer["role"] for path, options in files.items() for answer in options.values()}),
+                    "areas": sorted({area for path in files for area in areas.get((repo, path), [])}),
+                }
+                for repo, files in sorted(view.items())
+            ],
         }
         if winner:
             entry["repos_following"] = sum(1 for r in per_repo.values() if r["dominant"] == winner)
             entry["files_following"] = sum(1 for lists in repo_lists.values() for options in lists if winner in options)
             entry["weighting_sensitive"] = pooled["top"] != winner or pooled["share"] < 0.5
             entry["stability"] = stability(
-                repo_lists, th, min_units, min_repos, (standing, winner), f"{ctx.cfg['seed']}:{lang}:{qid}"
+                repo_lists,
+                th,
+                min_units,
+                min_repos,
+                (standing, winner),
+                f"{ctx.cfg['seed']}:{lang}:{qid}",
+                total_repos=len(production),
+                min_files_per_repo=th["min_files_per_repo"],
             )
             entry["evidence"] = _evidence(ctx, view, winner)
             for repo, summary in sorted(per_repo.items()):
@@ -208,7 +299,7 @@ def run_tally(ctx):
     with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["rule", "lang", "level", "repo", "path", "line", "observed", "team_practice"])
-        writer.writerows(deviations)
+        writer.writerows([csv_safe(value) for value in row] for row in deviations)
     counts = Counter(e["standing"] for entries in languages.values() for e in entries.values())
     log("tally: " + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"; {len(deviations)} deviations")
     return dict(counts)

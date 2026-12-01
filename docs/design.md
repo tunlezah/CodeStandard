@@ -29,6 +29,11 @@ file and the code are right.
 
 The model is called in five stages. Each is followed by a script check.
 
+Observed standings remain candidates. `stdx policy-init` creates owner-review records with evidence
+provenance, and a person must record an explicit decision, rationale, strength, applicability and
+exceptions before the rule appears in approved policy output. `stdx conform` runs only checks named by
+accepted policy records; advisory entries never block.
+
 ## Rules the design follows
 
 1. **The script decides, the model answers.** The model never plans, picks files or chooses a next step.
@@ -55,9 +60,15 @@ Assigned per question and language in `tally.py`. One repo, one vote.
 - **Insufficient**: fewer than 10 files gave evidence.
 - **Decided**: a split settled by a person in `checkpoints/decisions.toml`.
 
-Each rule also carries three warnings when they apply: seen in only one repository; unstable under
-resampling (the result holds in under 90% of 100 bootstrap resamples of the files); and sensitive to
-weighting (pooling all files gives a different answer from one vote per repo).
+Each rule also carries warnings when they apply: seen in only one repository; missing evidence from
+some production repositories; unstable under resampling (the result holds in under 90 of 100 bootstrap
+resamples of files that already supplied evidence); and sensitive to weighting (pooling all files gives
+a different answer from one vote per repo). These describe evidence coverage, not correctness.
+
+To examine sampling variation, run independent workdirs with different configured seeds, finish each run,
+then use `stdx seed-compare --workdirs seed-1 seed-2 ...`. It reports sampled-file overlap and whether each
+shared question's standing and winner changed. This comparison does not measure model accuracy or validate
+the policy itself.
 
 All thresholds are configuration and are printed at the top of the standard. They are starting points,
 not statistics.
@@ -71,13 +82,14 @@ and avoid-pattern hits in them are counted separately.
 | --- | --- | --- |
 | NAM-05 file-name case, TST-01 test location | all | from paths |
 | NAM-01 to NAM-04 naming case | Python | `ast` |
+| NAM-01, NAM-03, NAM-04 naming case | C and C++ | Conservative regex for function names, type declarations and `#define` names |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
 | DEP-05 version pinning | Python | `requirements*.txt` at the repo root |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.
-Adding a measurer for another language is the highest-value extension; see `docs/backlog.md`.
+C/C++ local-variable naming (NAM-02) and all other language packs remain unmeasured until validated.
 
 ## Finding what the team avoids
 

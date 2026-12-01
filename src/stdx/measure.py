@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from .inventory import TEST_DIRS, in_scope, load_inventories
+from .lang_c import MEASURED as C_MEASURED, measure_c
 from .lang_python import import_graph, measure_python
 from .util import est_tokens, log, name_case, percentile, read_text, write_json, write_jsonl, write_text
 
@@ -159,6 +160,12 @@ def measure_repo(ctx, inv):
             agg["function_lines"] += measured["function_lines"]
             symbols[f["path"]], imports[f["path"]] = measured["symbols"], measured["imports"]
             py_imports[f["path"]] = measured["imports"]
+        elif f["lang"] in ("c", "cpp"):
+            measured = measure_c(text)
+            for qid, opt, line, anchor in measured["answers"]:
+                answer(f, qid, opt, line, anchor)
+            symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
+            imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
         else:
             symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
             imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
@@ -232,4 +239,6 @@ def is_script_measured(question, lang):
         return False
     from .lang_python import MEASURED as python_measured
 
-    return question["id"] in MEASURED_ALL or (lang == "python" and question["id"] in python_measured)
+    return question["id"] in MEASURED_ALL or (
+        lang == "python" and question["id"] in python_measured
+    ) or (lang in ("c", "cpp") and question["id"] in C_MEASURED)

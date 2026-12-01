@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "owner-reviewed coding policy",
+  "type": "object",
+  "required": ["format_version", "rules"],
+  "properties": {
+    "format_version": {"type": "integer", "const": 1},
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "decision", "owner", "rationale", "statement", "applicability", "exceptions", "evidence", "enforcement"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "decision": {"enum": ["pending", "accept", "reject", "revise"]},
+          "owner": {"type": "string"},
+          "rationale": {"type": "string"},
+          "statement": {"type": "string"},
+          "strength": {"enum": ["", "must", "should", "may"]},
+          "applicability": {"type": "object", "required": ["languages", "roles", "areas"]},
+          "exceptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["path_glob", "why"],
+              "properties": {"path_glob": {"type": "string"}, "why": {"type": "string"}}
+            }
+          },
+          "evidence": {"type": "array"},
+          "enforcement": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {"enum": ["advisory", "check"]},
+              "check": {"enum": ["python_max_line_length", "python_function_snake_case"]},
+              "params": {"type": "object"}
+            }
+          }
+        }
+      }
+    }
+  }
+}
