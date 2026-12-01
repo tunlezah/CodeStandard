@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The HTTP client refuses redirects. A 302 from the endpoint used to be followed: the API key went to the other
+  host and its reply was stored as a model answer. A plain-http endpoint that is not this machine gets a warning.
 - Only regular files inside a repo are read. A symbolic link is never followed or read: not a linked file, not a
   linked directory, not a link in the middle of a path. A requirements file linked to a file outside the repo
   used to be read and quoted. Each inventory counts the links in `skipped_links` and Checkpoint A lists them.

@@ -4,11 +4,31 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .util import est_tokens, fill, log, read_text, short_hash, write_text
 
 RETRY_STATUS = (408, 429, 500, 502, 503, 504)
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect. urllib needs a handler class for this; it carries no state.
+
+    A redirect would send the prompt, which holds source code, and the API key to an address the
+    operator did not configure, and whatever that address answered would be stored as the model's.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"the endpoint answered with a redirect to {newurl}, and stdx does not follow redirects; "
+            "set model.endpoint to the address that answers directly",
+            headers,
+            fp,
+        )
 
 
 def completion_text(data, keep_partial=False):
@@ -56,7 +76,13 @@ class HttpModel:
             raise SystemExit("model.name is empty; set it in the config")
         proxy = self.cfg.get("proxy", "")
         proxies = {"http": proxy, "https": proxy} if proxy else {}
-        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies), NoRedirect())
+        endpoint = urllib.parse.urlsplit(self.cfg["endpoint"])
+        if endpoint.scheme == "http" and endpoint.hostname not in LOOPBACK:
+            log(
+                f"warning: model.endpoint uses plain http to {endpoint.hostname}; prompts carry source code and "
+                "the API key unencrypted. Use https unless the network between is yours."
+            )
 
     def complete(self, system, user, meta):
         body = json.dumps(
@@ -81,6 +107,8 @@ class HttpModel:
                     data = json.load(response)
                 return completion_text(data, keep_partial=meta.get("stage") == "observe")
             except urllib.error.HTTPError as error:
+                if 300 <= error.code < 400:
+                    raise RuntimeError(f"model endpoint HTTP {error.code}: {error.reason}") from error
                 if error.code not in RETRY_STATUS or attempt == 2:
                     body = error.read().decode("utf-8", errors="replace")[:1000]
                     raise RuntimeError(f"model endpoint HTTP {error.code}: {body or error.reason}") from error

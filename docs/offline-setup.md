@@ -52,6 +52,8 @@ concurrency = 4
 - The configured HTTP endpoint is stored in the manifest, so embedded URL credentials and query parameters
   are rejected. Use HTTPS for a remote endpoint; an explicitly configured proxy can read traffic sent to an
   HTTP endpoint.
+- Redirects are refused: set `endpoint` to the address that answers directly. A redirect would send the
+  prompt and the key to a host you did not configure.
 - `concurrency` is the number of simultaneous requests. Keep it low on a shared gateway.
 - Run `stdx plan --dry-run` first: it prints the number of calls and an input-token estimate.
 - `--limit N` on `observe-r1` sends at most N calls, which is useful for spreading a run over quiet hours.

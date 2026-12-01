@@ -44,11 +44,22 @@ int read_{name}(struct reading *out, int count)
 
 
 class FakeEndpoint(BaseHTTPRequestHandler):
-    seen, failures_left = [], 0
+    seen, failures_left, redirect_to = [], 0, ""
+
+    def do_GET(self):
+        FakeEndpoint.seen.append((self.path, self.headers.get("Authorization"), None))
+        self.send_response(200)
+        self.end_headers()
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         FakeEndpoint.seen.append((self.path, self.headers.get("Authorization"), body))
+        if FakeEndpoint.redirect_to:
+            self.send_response(302)
+            self.send_header("Location", FakeEndpoint.redirect_to)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if FakeEndpoint.failures_left:
             FakeEndpoint.failures_left -= 1
             self.send_response(503)
@@ -71,11 +82,36 @@ class Tmp(unittest.TestCase):
 
 
 class HttpModelTest(Tmp):
-    def test_sends_an_openai_style_request_and_retries_a_503(self):
+    def serve(self):
+        """Start a fake endpoint on a free local port and return the server."""
         server = HTTPServer(("127.0.0.1", 0), FakeEndpoint)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        return server
+
+    def test_a_redirect_is_refused_and_the_key_goes_nowhere_else(self):
+        import os
+
+        server = self.serve()
+        config = self.tmp / "stdx.toml"
+        config.write_text(
+            f'[[repos]]\nname = "a"\npath = "."\n[model]\nmode = "http"\nname = "small-model"\n'
+            f'endpoint = "http://127.0.0.1:{server.server_port}/v1"\napi_key_env = "STDX_TEST_KEY"\n'
+        )
+        os.environ["STDX_TEST_KEY"] = "secret"
+        self.addCleanup(os.environ.pop, "STDX_TEST_KEY")
+        FakeEndpoint.seen, FakeEndpoint.failures_left = [], 0
+        FakeEndpoint.redirect_to = f"http://localhost:{server.server_port}/elsewhere"
+        self.addCleanup(setattr, FakeEndpoint, "redirect_to", "")
+        model = HttpModel(Ctx(load_config(config), self.tmp / "work"))
+        with self.assertRaises(RuntimeError) as stop:
+            model.complete("system text", "user text", {})
+        self.assertIn("does not follow redirects", str(stop.exception))
+        self.assertEqual([path for path, _, _ in FakeEndpoint.seen], ["/v1/chat/completions"])
+
+    def test_sends_an_openai_style_request_and_retries_a_503(self):
+        server = self.serve()
         config = self.tmp / "stdx.toml"
         config.write_text(
             f'[[repos]]\nname = "a"\npath = "."\n[model]\nmode = "http"\nname = "small-model"\n'
