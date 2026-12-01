@@ -94,7 +94,7 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 | `tests/` | Unit and end-to-end tests. Standard library `unittest`. |
 | `examples/demo/` | Four tiny repos and a config for the mock run. |
 | `docs/` | Design, decisions, pilot, file contracts, offline setup, review response, backlog. |
-| `issues/issues.csv` | The backlog, ready for GitLab's issue import. |
+| `issues/issues.csv` | The open backlog items, ready for GitLab's issue import. |
 | `AGENTS.md` | Rules for coding agents and small models working on this repo. |
 
 ## What it does not do
