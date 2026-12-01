@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `anchor_in` is `comment_or_string` only when the anchor lies wholly inside a comment or a string. An anchor
+  that covered code and a string literal, such as `os.environ["KEY"]`, was marked as not being code.
 - The C measurer no longer reads a call after `return` or `else` as a function definition. The names of
   functions a file calls were counted as that file's own naming style.
 - The HTTP client refuses redirects. A 302 from the endpoint used to be followed: the API key went to the other

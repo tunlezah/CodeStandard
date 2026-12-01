@@ -107,9 +107,18 @@ class ParseObserveTest(unittest.TestCase):
         self.assertEqual([r["reason"] for r in rejects], ["unknown question"] * 4 + ["anchor not on line"])
 
     def test_anchor_place_tells_code_from_comments_and_strings(self):
-        self.assertEqual(anchor_place("load_config", "def load_config(path):"), "code")
-        blanked = "    secret = load()                      "
-        self.assertEqual(anchor_place("from the environment", blanked), "comment_or_string")
+        line = '    secret = os.environ["SIGNING_KEY"]  # read from the environment'
+        code = '    secret = os.environ[             ]                             '
+        self.assertEqual(len(line), len(code))
+        self.assertEqual(anchor_place("os.environ", line, code), "code")
+        self.assertEqual(anchor_place("from the environment", line, code), "comment_or_string")
+        self.assertEqual(anchor_place("SIGNING_KEY", line, code), "comment_or_string")
+        # an anchor that covers code and a string is evidence from code
+        self.assertEqual(anchor_place('secret = os.environ["SIGNING_KEY"]', line, code), "code")
+        self.assertEqual(anchor_place("secret  =  os.environ", line, code), "code")
+        # a name that is in a comment and also in the code counts as code; text that is not there has no place
+        self.assertEqual(anchor_place("eval(", "x = eval(y)  # eval(z)", "x = eval(y)           "), "code")
+        self.assertEqual(anchor_place("[REDACTED]", line, code), "")
 
     def test_missing_lists_every_unanswered_pair(self):
         _, _, _, missing = observe("A|U1|NAM-06|full_words|41|load_config")

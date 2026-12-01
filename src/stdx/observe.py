@@ -32,10 +32,13 @@ def anchored_in(ctx, unit, answer, masked):
     if unit["lang"] != "python" or not answer["line"]:
         return ""
     key = (unit["repo"], unit["path"])
+    lines = file_lines(ctx, *key)
     if key not in masked:
-        masked[key] = mask_python("\n".join(file_lines(ctx, *key)))
-    lines = masked[key]
-    return anchor_place(answer["anchor"], lines[answer["line"] - 1]) if answer["line"] <= len(lines) else ""
+        masked[key] = mask_python("\n".join(lines))
+    number = answer["line"]
+    if number > len(lines) or number > len(masked[key]):
+        return ""
+    return anchor_place(answer["anchor"], lines[number - 1], masked[key][number - 1])
 
 
 def rebuild(ctx):

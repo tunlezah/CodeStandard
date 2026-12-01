@@ -52,10 +52,10 @@ Only regular files inside a repo are read. A symbolic link is never followed or 
 a directory or one part of a longer path, and neither is anything that is not a regular file. Each
 inventory counts the links it skipped in `skipped_links`, and Checkpoint A lists the repos that have any.
 
-A model answer about a Python unit carries `anchor_in`: `code` when its anchor is still on the cited line
-after comments and strings are blanked, `comment_or_string` when the answer rests on what a comment or a
-string says. It is empty for other languages and for answers without a line. Each `tallies/tallies.json`
-entry counts the second kind in `comment_anchored_answers`.
+A model answer about a Python unit carries `anchor_in`: `comment_or_string` when the anchor lies wholly
+inside a comment or a string, so the answer rests on what that text says, and `code` when any part of it
+is code. It is empty for other languages, for answers without a line, and when the anchor cannot be placed
+on the unmasked line. Each `tallies/tallies.json` entry counts the first kind in `comment_anchored_answers`.
 
 In each `tallies/tallies.json` entry, `production_repos` is the number of production repos that can vote
 on that language: those with at least `thresholds.min_files_per_repo` in-scope files in it (every production

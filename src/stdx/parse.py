@@ -106,12 +106,19 @@ def find_anchor(linemap, line, anchor):
     return None
 
 
-def anchor_place(anchor, code_only_line):
-    """Return 'code' when the anchor is still on the line after comments and strings are blanked.
+def anchor_place(anchor, line, code_only_line):
+    """Return where an anchor lies on its line: 'code', 'comment_or_string', or '' when it cannot be placed.
 
-    Otherwise 'comment_or_string': the answer rests on what a comment or a string says, not on code.
+    code_only_line is the same line with comments and strings blanked, column for column. An anchor
+    is 'comment_or_string' only when every place it occurs holds no code at all: then the answer
+    rests on what a comment or a string says. An anchor that covers code and a string is 'code'.
     """
-    return "code" if _norm(anchor) in _norm(code_only_line) else "comment_or_string"
+    pattern = r"\s*".join(re.escape(part) for part in anchor.split())
+    spans = [match.span() for match in re.finditer(pattern, line)] if pattern else []
+    if not spans:
+        return ""
+    in_code = any(code_only_line[start:end].strip() for start, end in spans)
+    return "code" if in_code else "comment_or_string"
 
 
 def parse_observe(raw, tags, questions, linemaps, max_notes=5):
