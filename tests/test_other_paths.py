@@ -78,6 +78,7 @@ class HttpModelTest(Tmp):
         config.write_text(
             f'[[repos]]\nname = "a"\npath = "."\n[model]\nmode = "http"\nname = "small-model"\n'
             f'endpoint = "http://127.0.0.1:{server.server_port}/v1"\napi_key_env = "STDX_TEST_KEY"\n'
+            "[model.extra_body]\nchat_template_kwargs = { enable_thinking = false }\n"
         )
         import os
         import stdx.model
@@ -95,6 +96,15 @@ class HttpModelTest(Tmp):
         self.assertEqual(body["model"], "small-model")
         self.assertEqual([m["role"] for m in body["messages"]], ["system", "user"])
         self.assertEqual((body["temperature"], body["max_tokens"]), (0, 2000))
+        # fields under [model.extra_body] are sent as written, for server switches such as thinking mode
+        self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+
+    def test_extra_body_may_not_replace_the_messages(self):
+        config = self.tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "a"\npath = "."\n[model.extra_body]\nmessages = []\n')
+        with self.assertRaises(SystemExit) as stop:
+            load_config(config)
+        self.assertIn("model.extra_body", str(stop.exception))
 
 
 class OtherLanguageTest(Tmp):

@@ -57,6 +57,23 @@ KEYWORDS = set(keyword.kwlist) | {
 }
 
 
+THINK_BLOCK = re.compile(r"<(think|thinking)>.*?</\1>", re.S | re.I)
+THINK_CLOSE = re.compile(r".*</(?:think|thinking)>", re.S | re.I)
+THINK_OPEN = re.compile(r"<(?:think|thinking)>.*", re.S | re.I)
+
+
+def strip_reasoning(raw):
+    """Return model output without its thinking text.
+
+    Removes think blocks, anything before a closing think tag that has no opening tag (some servers
+    drop the opening tag), and anything after an opening tag that is never closed (a cut-off answer).
+    Lines that look like findings inside thinking text are drafts, not answers.
+    """
+    text = THINK_BLOCK.sub("", raw)
+    text = THINK_CLOSE.sub("", text, count=1)
+    return THINK_OPEN.sub("", text, count=1)
+
+
 def _norm(text):
     return " ".join(text.split())
 
@@ -109,7 +126,7 @@ def parse_observe(raw, tags, questions, linemaps, max_notes=5):
     """
     answers, notes, rejects = [], [], []
     seen, note_count = set(), Counter()
-    for raw_line in raw.splitlines():
+    for raw_line in strip_reasoning(raw).splitlines():
         line = raw_line.strip().lstrip(BULLET)
         if not line or line.startswith("```"):
             continue
@@ -196,7 +213,7 @@ def parse_cluster(raw, ids):
     the model dropped or repeated.
     """
     known, used, groups, misc = set(ids), set(), [], []
-    for raw_line in raw.splitlines():
+    for raw_line in strip_reasoning(raw).splitlines():
         line = raw_line.strip().lstrip(BULLET)
         if not line.startswith("C|"):
             continue
@@ -222,7 +239,7 @@ def parse_cluster(raw, ids):
 def parse_avoid_blocks(raw):
     """Parse CANDIDATE / BASIS / PATTERN / EXAMPLE blocks into dicts."""
     blocks, current = [], {}
-    for raw_line in raw.splitlines() + [""]:
+    for raw_line in strip_reasoning(raw).splitlines() + [""]:
         match = re.match(r"\s*(CANDIDATE|BASIS|PATTERN|EXAMPLE):\s?(.*)", raw_line)
         if match:
             key = match.group(1).lower()
@@ -265,7 +282,7 @@ def parse_draft(raw, items, openings=None):
     """
     openings = openings or {}
     rules, rejects = {}, []
-    for raw_line in raw.splitlines():
+    for raw_line in strip_reasoning(raw).splitlines():
         line = raw_line.strip().lstrip(BULLET)
         if not line.startswith("R|"):
             continue

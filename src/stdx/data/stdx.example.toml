@@ -75,6 +75,11 @@ api_key_env = "STDX_API_KEY"       # name of the environment variable holding th
 concurrency = 4
 timeout_s = 300
 
+# Optional: extra fields merged into every request, for server switches the script does not know about.
+# A reasoning model should have its thinking turned off here; docs/offline-setup.md lists what to check.
+# [model.extra_body]
+# chat_template_kwargs = { enable_thinking = false }
+
 [paths]
 questions = ""                     # your edited copy of questions.csv; empty = the packaged bank
 prompts_dir = ""                   # your edited prompt templates; empty = the packaged ones

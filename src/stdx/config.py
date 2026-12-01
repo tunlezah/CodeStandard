@@ -89,6 +89,7 @@ DEFAULTS = {
         "concurrency": 4,
         "timeout_s": 300,
         "proxy": "",
+        "extra_body": {},
     },
     "paths": {"questions": "", "prompts_dir": "", "avoid_seeds": ""},
 }
@@ -147,6 +148,9 @@ def validate_config(cfg, path):
             or parsed_proxy.query
         ):
             errors.append("model.proxy must be an http(s) URL without embedded credentials or query parameters")
+    extra_body = cfg["model"].get("extra_body", {})
+    if not isinstance(extra_body, dict) or {"model", "messages"} & set(extra_body):
+        errors.append("model.extra_body must be a table of extra request fields; it may not set model or messages")
     endpoint = cfg["model"].get("endpoint", "")
     parsed_endpoint = urlsplit(endpoint)
     if (

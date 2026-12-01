@@ -57,6 +57,27 @@ concurrency = 4
 - `--limit N` on `observe-r1` sends at most N calls, which is useful for spreading a run over quiet hours.
   `resume` continues where it stopped.
 
+### Server settings to check before the pilot
+
+`stdx` sends `model`, `messages`, `temperature` and `max_tokens`. Anything else your server needs goes in
+`[model.extra_body]`, a table merged into every request:
+
+```toml
+[model.extra_body]
+chat_template_kwargs = { enable_thinking = false }   # the key depends on your server
+```
+
+Check three things on the server, because each one changes answers without an error:
+
+- **Context length.** The server must be started with a context window at least as large as your biggest
+  call plus `max_output_tokens`. A server that truncates the prompt silently drops the questions at its end.
+- **Thinking mode.** Turn it off if you can. Thinking text spends the output budget, and a reasoning model
+  drafts answer-shaped lines while it thinks. `stdx` removes `<think>` and `<thinking>` blocks before it
+  parses an answer, including a block whose opening tag the server dropped, but it cannot give back the
+  tokens they used.
+- **Chat template.** The server, not `stdx`, wraps the two messages in the model's template. A template
+  applied twice, or a missing one, shows up as prose instead of answer lines.
+
 ## Using an agent CLI instead (`files` mode)
 
 Set `mode = "files"`. Each stage that needs the model writes prompts to `<workdir>/calls/in/` and stops

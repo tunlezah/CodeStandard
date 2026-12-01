@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Thinking text is removed before any model answer is parsed: `<think>` and `<thinking>` blocks, text before a
+  closing tag whose opening tag is missing, and text after an opening tag that is never closed. Answer-shaped
+  lines a reasoning model drafted while thinking were accepted as findings in every stage.
+- `[model.extra_body]` is merged into every request, so an operator can send the server's switch for thinking
+  mode. `docs/offline-setup.md` lists the server settings to check: context length, thinking mode, chat template.
 - An anchor must be able to identify its line: three or more characters, a letter or digit among them, and not
   a bare keyword. `A|U1|NAM-06|full_words|41|e` was accepted for `def ld_cfg(p):`. The observe prompt says so, and
   its example uses question ids that are not in the bank, so a copied example line is refused. Prompt change:

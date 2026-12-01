@@ -37,10 +37,11 @@ class HttpModel:
     def complete(self, system, user, meta):
         body = json.dumps(
             {
-                "model": self.cfg["name"],
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 "temperature": self.call["temperature"],
                 "max_tokens": self.call["max_output_tokens"],
+                **self.cfg.get("extra_body", {}),
+                "model": self.cfg["name"],
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
             }
         ).encode("utf-8")
         headers = {"Content-Type": "application/json"}

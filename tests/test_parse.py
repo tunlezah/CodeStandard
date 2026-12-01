@@ -11,6 +11,7 @@ from stdx.parse import (
     parse_draft,
     parse_observe,
     pattern_problem,
+    strip_reasoning,
 )
 
 UNIT = {"unit_id": "u-1"}
@@ -128,6 +129,33 @@ class ParseObserveTest(unittest.TestCase):
     def test_find_anchor_ignores_whitespace_differences(self):
         self.assertEqual(find_anchor({5: "x  =   1"}, 5, "x = 1"), 5)
         self.assertIsNone(find_anchor({5: "x = 1"}, 5, ""))
+
+
+class ReasoningTest(unittest.TestCase):
+    THOUGHTS = (
+        "<think>\nMaybe it is abbreviated.\nA|U1|NAM-06|heavily_abbreviated|41|load_config\n"
+        "C|G9|Drafted in thought|n1\nR|X|Draft|We draft.|See load_config.\nNo, the names are full words.\n</think>\n"
+    )
+
+    def test_answer_lines_inside_thinking_text_are_not_findings(self):
+        answer = "A|U1|NAM-06|full_words|41|load_config"
+        self.assertEqual(observe(self.THOUGHTS + answer), observe(answer))
+        groups = "C|G1|Wraps network calls in a retry helper|n1,n2"
+        self.assertEqual(parse_cluster(self.THOUGHTS + groups, ["n1", "n2"]), parse_cluster(groups, ["n1", "n2"]))
+        rule = "R|X|Spell names out|We write names in full.|See load_config."
+        items = {"X": ["def load_config(path):"]}
+        self.assertEqual(parse_draft(self.THOUGHTS + rule, items), parse_draft(rule, items))
+        block = "CANDIDATE: eval\nPATTERN: eval\\(\nEXAMPLE: eval(x)\n"
+        thought = "<thinking>\nCANDIDATE: exec\nPATTERN: exec\\(\nEXAMPLE: exec(x)\n</thinking>\n"
+        self.assertEqual(parse_avoid_blocks(thought + block), parse_avoid_blocks(block))
+
+    def test_a_dropped_opening_tag_and_a_cut_off_thought_are_handled(self):
+        answer = "A|U1|NAM-06|full_words|41|load_config"
+        no_opening = "It could be A|U1|NAM-06|heavily_abbreviated|41|load_config\n</think>\n" + answer
+        self.assertEqual(strip_reasoning(no_opening).strip(), answer)
+        cut_off = answer + "\n<think>\nA|U2|NAM-06|full_words|12|cfg_mgr"
+        self.assertEqual(strip_reasoning(cut_off).strip(), answer)
+        self.assertEqual(strip_reasoning(answer), answer)
 
 
 class ParseClusterTest(unittest.TestCase):
