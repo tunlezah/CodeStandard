@@ -454,7 +454,11 @@ class GitTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as stop:
             main(["--config", str(config), "inventory"])
         self.assertIn("git rev-parse failed in", str(stop.exception))
-        self.assertIn("not a git repository", str(stop.exception))
+        # git words this failure differently from version to version, so ask this git what it says
+        said = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
+        self.assertNotEqual(said.returncode, 0)
+        self.assertTrue(said.stderr.strip())
+        self.assertIn(said.stderr.strip(), str(stop.exception))
 
     def test_pinned_commit_is_verified_and_recorded(self):
         tmp, repo, git = self.committed_repo()
