@@ -198,7 +198,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 20. CI job that checks a repo against the agreed standard
 
-- **Status:** Partly done: `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. Open: a CI example.
+- **Status:** Done. `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. `docs/offline-setup.md` gives a GitLab job that runs it on each merge request, and a test runs that job's command. It fails on any finding rather than above a count: a rule the code cannot meet yet takes an exception or is made advisory.
 - **Priority:** 4
 - **Why.** Once a standard is approved, new code should be checked against the script-measured rules.
 - **Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs

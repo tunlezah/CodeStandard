@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -467,6 +468,23 @@ class ConformTest(unittest.TestCase):
                 ("src/shape.cpp", 16, "cpp:CPP-03", heap),
             ],
         )
+
+    def test_the_ci_job_in_the_docs_prints_what_the_docs_show(self):
+        text = read_text(DEMO.parent.parent / "docs" / "offline-setup.md")
+        job = text.split("```yaml\nconform:\n", 1)[1].split("```", 1)[0]
+        command = " ".join(line.strip() for line in job.split("- >\n", 1)[1].splitlines())
+        shown = text.split("```text\n", 1)[1].split("```", 1)[0]
+        standard = self.tmp / "standard"
+        write_json(standard / "policy" / "rules.json", {"format_version": 1, "rules": [
+            approved("c:NAM-01", measured("snake_case"))]})
+        (standard / "stdx.toml").write_text('[[repos]]\nname = "service"\npath = "service"\n')
+        command = command.replace("/opt/standard", str(standard)).replace("$CI_PROJECT_DIR", str(self.repo))
+        words = shlex.split(command)
+        self.assertEqual(words[:2], ["python3", "/opt/stdx/bin/stdx"])
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            self.assertEqual(main(words[2:]), 1)
+        self.assertEqual(printed.getvalue(), shown)
 
     def test_a_measured_check_takes_other_options_exceptions_and_areas(self):
         # Shape has no base class, which the question counts as an answer of its own
