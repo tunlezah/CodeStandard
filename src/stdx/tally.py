@@ -283,6 +283,9 @@ def run_tally(ctx):
                         q["applies_to"] == "src" and file["role"] != "test"
                     ):
                         asked_files.add((inv["repo"], file["path"]))
+            # a script answers wherever it finds the thing: a helper in a test file, tests inside a
+            # source file, a manifest. Every file it answered about was asked.
+            asked_files |= {(a["repo"], a["path"]) for a in source_answers if a["source"] == "script"}
         evidence_share = pooled["files"] / len(asked_files) if asked_files else 0.0
         # the share guards against a model that answers only where it guesses; a script answers
         # wherever the thing is, so few files with evidence means few files have the thing

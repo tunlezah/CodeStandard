@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The tally counts every file a script answered about as asked. A script also answers a source question from
+  the helpers of a test file, and a test question from the tests inside a Rust source file; those files were
+  missing from "files asked", so more files could show evidence than were asked.
 - A Rust file named `tests.rs` or ending in `_tests.rs` is a test file. Kept beside the module it tests, it
   was read as source code.
 - A Rust test module written inside a source file (`#[cfg(test)] mod tests`) becomes units of its own with the

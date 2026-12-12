@@ -111,6 +111,14 @@ class ScriptEvidenceTest(unittest.TestCase):
         self.assertEqual(naming["evidence_share"], 0.15)
         self.assertEqual((naming["standing"], naming["winner"]), ("consensus", "snake_case"))
 
+    def test_every_file_a_script_answered_about_counts_as_asked(self):
+        # function naming is a question about source files, and the script also reads the helpers in test files
+        files = {"load.py": "def load_item(key):\n    return key\n"}
+        files.update({f"test_load_{i}.py": "def make_item():\n    return 1\n" for i in range(2)})
+        naming = self.run_repo(files)["NAM-01"]
+        self.assertEqual((naming["files_with_evidence"], naming["files_asked"]), (3, 3))
+        self.assertEqual(naming["evidence_share"], 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
