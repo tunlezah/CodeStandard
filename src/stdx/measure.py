@@ -125,11 +125,70 @@ def language_graph(lang, root, file_imports):
     return graph, lines
 
 
+def file_contexts(root, code):
+    """Return {language: repo_context()} for the languages of a repo's code files."""
+    listed = [(f["path"], f["lang"]) for f in code]
+    return {lang: repo_context(lang, root, listed) for lang in sorted({f["lang"] for f in code})}
+
+
+def file_answers(f, text, src_dirs, context):
+    """Return (reading, answers) for one code file.
+
+    reading is what measure() gives for the file. answers are its script answers as (question id,
+    option, line, anchor): the file name, where a test file lives, then what its reader found.
+    src_dirs are the directories that hold the repo's source files.
+    """
+    settled = decided(f["lang"])
+    found = []
+    option = file_name_answer(plain_file_name(f["lang"], f["path"]))
+    if option and "NAM-05" not in settled:
+        found.append(("NAM-05", option, 0, ""))
+    if f["role"] == "test" and "TST-01" not in settled:
+        found.append(("TST-01", test_location_answer(f["path"], src_dirs), 0, ""))
+    reading = measure(f["lang"], text, f["path"], context)
+    if reading:
+        found += reading["answers"]
+    return reading, found
+
+
+def build_answers(root, code):
+    """Return the answers read from a repo's dependency and build files as (file, question id, option,
+    line, anchor). file stands for the build file: its path, the language it serves and the role src."""
+    out = []
+    if any(f["lang"] == "python" for f in code):
+        for name, option, line, anchor in pinning_answers(root):
+            out.append(({"path": name, "lang": "python", "role": "src"}, "DEP-05", option, line, anchor))
+    for lang in sorted({f["lang"] for f in code}):
+        paths = [f["path"] for f in code if f["lang"] == lang]
+        for name, qid, option, line, anchor in repo_answers(lang, root, paths):
+            out.append(({"path": name, "lang": lang, "role": "src"}, qid, option, line, anchor))
+    return out
+
+
+def script_answers(root, code):
+    """Return every script answer for a repo's code files as (file, question id, option, line, anchor).
+
+    code are inventory entries; the answers are those stage 2 writes for them.
+    """
+    src_dirs = source_dirs(code)
+    contexts = file_contexts(root, code)
+    out = []
+    for f in code:
+        _, found = file_answers(f, safe_read_text(root, f["path"]) or "", src_dirs, contexts[f["lang"]])
+        out += [(f, *row) for row in found]
+    return out + build_answers(root, code)
+
+
+def source_dirs(code):
+    """Return the directories that hold a repo's non-test code files."""
+    return {"/".join(f["path"].split("/")[:-1]) for f in code if f["role"] != "test"}
+
+
 def measure_repo(ctx, inv):
     root = Path(inv["path"])
     files = in_scope(inv)
     code = [f for f in files if f["lang"] != "doc"]
-    src_dirs = {"/".join(f["path"].split("/")[:-1]) for f in code if f["role"] != "test"}
+    src_dirs = source_dirs(code)
     answers, symbols, imports, read_imports = [], {}, {}, defaultdict(dict)
     stats = defaultdict(
         lambda: {
@@ -163,8 +222,7 @@ def measure_repo(ctx, inv):
             }
         )
 
-    listed = [(f["path"], f["lang"]) for f in code]
-    contexts = {lang: repo_context(lang, root, listed) for lang in sorted({f["lang"] for f in code})}
+    contexts = file_contexts(root, code)
     for f in code:
         text = safe_read_text(root, f["path"]) or ""
         lines = text.splitlines()
@@ -177,19 +235,13 @@ def measure_repo(ctx, inv):
         agg["lengths"].update(one["lengths"])
         if one["indent"]:
             agg["indent"][one["indent"]] += 1
-        settled = decided(f["lang"])
-        option = file_name_answer(plain_file_name(f["lang"], f["path"]))
-        if option and "NAM-05" not in settled:
-            answer(f, "NAM-05", option, 0, "")
-        if f["role"] == "test" and "TST-01" not in settled:
-            answer(f, "TST-01", test_location_answer(f["path"], src_dirs), 0, "")
-        reading = measure(f["lang"], text, f["path"], contexts[f["lang"]])
+        reading, found = file_answers(f, text, src_dirs, contexts[f["lang"]])
+        for qid, opt, line, anchor in found:
+            answer(f, qid, opt, line, anchor)
         if reading is None:
             agg["unparsed"] += 1
             continue
         if reading:
-            for qid, opt, line, anchor in reading["answers"]:
-                answer(f, qid, opt, line, anchor)
             agg["function_lines"] += reading["function_lines"]
         if reading and (reading["symbols"] or reading["imports"]):
             symbols[f["path"]], imports[f["path"]] = reading["symbols"], reading["imports"]
@@ -199,15 +251,8 @@ def measure_repo(ctx, inv):
         if reading:
             read_imports[f["lang"]][f["path"]] = reading["imports"]
 
-    if any(f["lang"] == "python" for f in code):
-        pseudo = {"path": "", "lang": "python", "role": "src"}
-        for name, option, line, anchor in pinning_answers(root):
-            answer({**pseudo, "path": name}, "DEP-05", option, line, anchor)
-
-    for lang in sorted({f["lang"] for f in code}):
-        paths = [f["path"] for f in code if f["lang"] == lang]
-        for name, qid, option, line, anchor in repo_answers(lang, root, paths):
-            answer({"path": name, "lang": lang, "role": "src"}, qid, option, line, anchor)
+    for f, qid, option, line, anchor in build_answers(root, code):
+        answer(f, qid, option, line, anchor)
 
     graphs, graph_lines = {}, []
     for lang, file_imports in sorted(read_imports.items()):

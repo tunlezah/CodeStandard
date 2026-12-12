@@ -5,17 +5,23 @@ import json
 import re
 from pathlib import Path
 
-from .inventory import file_role
+from .inventory import classify_files, file_role
+from .languages import decided
+from .measure import is_script_measured, script_answers
 from .util import any_glob, md_text, read_json, regular_files, safe_read_text, write_json, write_text
 
 FORMAT_VERSION = 1
 STRENGTHS = {"must", "should", "may"}
 DECISIONS = {"pending", "accept", "reject", "revise"}
-CHECKS = {"python_max_line_length", "python_function_snake_case"}
+PYTHON_CHECKS = {"python_max_line_length", "python_function_snake_case"}
+CHECKS = PYTHON_CHECKS | {"measured"}
 
 
-def validate_policy(data):
-    """Return validation errors for the versioned policy document."""
+def validate_policy(data, questions=None):
+    """Return validation errors for the versioned policy document.
+
+    With the question bank, a measured check's question, options and languages are checked against it too.
+    """
     problems = []
     if not isinstance(data, dict) or data.get("format_version") != FORMAT_VERSION:
         return ["format_version must be 1"]
@@ -98,18 +104,75 @@ def validate_policy(data):
             problems.append(f"{prefix}.enforcement.type must be advisory or check")
         elif enforcement["type"] == "check" and enforcement.get("check") not in CHECKS:
             problems.append(f"{prefix}.enforcement.check must be one of {sorted(CHECKS)}")
+        elif enforcement["type"] == "check" and enforcement["check"] == "measured":
+            problems += [f"{prefix}.enforcement.{problem}" for problem in measured_problems(rule, questions)]
         if decision == "revise" and isinstance(rule.get("statement"), str) and not rule["statement"].strip():
             problems.append(f"{prefix}.statement is required for a revision")
     return problems
 
 
-def load_policy(path):
-    """Load and validate a policy file, raising a user-fixable error on invalid data."""
+def measured_target(rule):
+    """Return (question id, required option, other accepted options) for a measured check.
+
+    The question defaults to the part of a 'language:question id' rule id after the colon.
+    """
+    params = rule["enforcement"].get("params", {})
+    if not isinstance(params, dict):
+        return "", None, []
+    qid = params.get("question") or (rule["id"].partition(":")[2] if isinstance(rule.get("id"), str) else "")
+    return qid, params.get("option"), params.get("accept", [])
+
+
+def read_by_script(question, lang):
+    """Return whether stage 2 answers the question for files in the language, so a check can read it."""
+    return is_script_measured(question, lang) and question["id"] not in decided(lang)
+
+
+def measured_problems(rule, questions=None):
+    """Return what is wrong with a measured check's params, checked against the question bank when given."""
+    if not isinstance(rule["enforcement"].get("params", {}), dict):
+        return ["params must be an object"]
+    qid, option, accept = measured_target(rule)
+    problems = []
+    if not isinstance(qid, str) or not qid:
+        problems.append('params.question must name a question when the rule id is not "language:question id"')
+    if not isinstance(option, str) or not option:
+        problems.append(
+            'params.option must name the option the rule asks for, as in "params": {"option": "snake_case"}'
+        )
+    if not isinstance(accept, list) or any(not isinstance(other, str) for other in accept):
+        problems.append('params.accept must be a list of other options that pass, as in "accept": ["not_used"]')
+    if problems or questions is None:
+        return problems
+    question = {q["id"]: q for q in questions}.get(qid)
+    if question is None:
+        return [f"params.question {qid} is not in the question bank; name a question the bank has"]
+    unknown = [name for name in (option, *accept) if name not in question["options"]]
+    if unknown:
+        problems.append(f"params options {unknown} are not options of {qid}; choose from {question['options']}")
+    applicability = rule["applicability"] if isinstance(rule.get("applicability"), dict) else {}
+    languages = [lang for lang in applicability.get("languages", []) if isinstance(lang, str)]
+    unread = [lang for lang in languages if not read_by_script(question, lang)]
+    if unread:
+        problems.append(
+            f"check measured needs {qid} answered by script, and it is not in {unread}; "
+            "drop those languages from applicability or make the rule advisory"
+        )
+    elif not languages and question["source"] != "script":
+        problems.append(f"check measured needs {qid} answered by script, and a model answers it; make it advisory")
+    return problems
+
+
+def load_policy(path, questions=None):
+    """Load and validate a policy file, raising a user-fixable error on invalid data.
+
+    questions is the question bank, which a measured check is checked against.
+    """
     try:
         data = read_json(path)
     except (OSError, json.JSONDecodeError) as error:
         raise SystemExit(f"cannot read policy file {path}: {error}; provide a valid JSON policy")
-    problems = validate_policy(data)
+    problems = validate_policy(data, questions)
     if problems:
         raise SystemExit("policy errors:\n  " + "\n  ".join(problems))
     return data
@@ -201,14 +264,14 @@ def render_policy(data, markdown_path, agent_path):
     write_text(agent_path, "\n".join(agent) + "\n")
 
 
-def _rule_applies(rule, path, repo, area_globs):
-    """Return whether the approved rule applies to the source path."""
+def _rule_applies(rule, f, area_globs):
+    """Return whether the approved rule applies to a file: an entry with its relative path, language and role."""
     applicability = rule["applicability"]
     languages = applicability.get("languages", [])
-    if languages and ("python" not in languages or path.suffix != ".py"):
+    if languages and f["lang"] not in languages:
         return False
     roles = applicability.get("roles", [])
-    if roles and file_role(str(path), "python") not in roles:
+    if roles and f["role"] not in roles:
         return False
     areas = applicability.get("areas", [])
     if areas:
@@ -217,9 +280,9 @@ def _rule_applies(rule, path, repo, area_globs):
             raise SystemExit(
                 f"policy areas {missing} are not configured; add path globs under [areas] or revise applicability"
             )
-        relative = path.relative_to(repo).as_posix()
-        return any(any_glob(relative, area_globs[area]) for area in areas)
-    return True
+        if not any(any_glob(f["path"], area_globs[area]) for area in areas):
+            return False
+    return not any(any_glob(f["path"], [exception["path_glob"]]) for exception in rule["exceptions"])
 
 
 def _check_python(repo, path, check, params):
@@ -253,32 +316,63 @@ def _check_python(repo, path, check, params):
     return findings
 
 
-def conform(data, repo, area_globs=None):
-    """Return advisory notes and blocking findings for approved, applicable policy rules."""
+def _check_measured(rule, answers, area_globs, questions):
+    """Return (path, line, rule id, message) for each script answer to the rule's question it does not accept.
+
+    answers are (file, question id, option, line, anchor) as script_answers() gives them.
+    """
+    problems = measured_problems(rule, questions)
+    if problems:
+        raise SystemExit(f"policy rule {rule['id']}: " + "; ".join(problems))
+    qid, option, accept = measured_target(rule)
+    allowed = [option, *(other for other in accept if other != option)]
+    findings = []
+    for f, answered, found, line, anchor in answers:
+        if answered != qid or found in allowed or not _rule_applies(rule, f, area_globs):
+            continue
+        where = f"at {anchor!r}" if anchor else "for this file"
+        message = f"{qid} is {found} {where}; the rule accepts {' or '.join(allowed)}"
+        findings.append((f["path"], line, rule["id"], message))
+    return findings
+
+
+def conform(data, repo, area_globs=None, questions=(), exclude_globs=()):
+    """Return advisory notes and blocking findings for approved, applicable policy rules.
+
+    The Python checks read every .py file. A measured check reads the script answers stage 2 would
+    write for the repo's code files, leaving out the files exclude_globs name and generated,
+    minified or binary ones; questions is the question bank it is checked against.
+    """
     repo = Path(repo).resolve()
     area_globs = area_globs or {}
     if not repo.is_dir():
         raise SystemExit(f"repo path not found: {repo}")
+    approved = [rule for rule in data["rules"] if rule["decision"] in {"accept", "revise"}]
+    listed = regular_files(repo)
+    python = [
+        {"path": path, "lang": "python", "role": file_role(path, "python")} for path in listed if path.endswith(".py")
+    ]
+    code = []
+    if any(rule["enforcement"].get("check") not in PYTHON_CHECKS for rule in approved):
+        entries, _, _ = classify_files({"areas": area_globs, "exclude_globs": list(exclude_globs)}, repo, listed)
+        code = [f for f in entries if f["status"] == "in" and f["lang"] != "doc"]
+    answers = None
     advisories, findings = [], []
-    for rule in data["rules"]:
-        if rule["decision"] not in {"accept", "revise"}:
+    for rule in approved:
+        enforcement = rule["enforcement"]
+        check = enforcement["check"] if enforcement["type"] == "check" else None
+        if check == "measured":
+            if answers is None:
+                answers = script_answers(repo, code)
+            findings += _check_measured(rule, answers, area_globs, questions)
             continue
-        paths = [repo / relative for relative in regular_files(repo) if relative.endswith(".py")]
-        applicable = [path for path in paths if _rule_applies(rule, path, repo, area_globs)]
-        applicable = [
-            path for path in applicable
-            if not any(
-                any_glob(path.relative_to(repo).as_posix(), [exception["path_glob"]])
-                for exception in rule["exceptions"]
-            )
-        ]
+        applicable = [f for f in (python if check in PYTHON_CHECKS else code) if _rule_applies(rule, f, area_globs)]
         if not applicable:
             continue
-        enforcement = rule["enforcement"]
-        if enforcement["type"] == "advisory":
+        if check is None:
             advisories.append(rule["id"])
             continue
-        for path in applicable:
-            for line, message in _check_python(repo, path, enforcement["check"], enforcement.get("params", {})):
-                findings.append((str(path.relative_to(repo)), line, rule["id"], message))
+        for f in applicable:
+            for line, message in _check_python(repo, repo / f["path"], check, enforcement.get("params", {})):
+                findings.append((f["path"], line, rule["id"], message))
     return advisories, findings

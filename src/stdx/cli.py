@@ -264,7 +264,7 @@ def cmd_policy_init(ctx, args):
 
 def cmd_policy_check(ctx, args):
     target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
-    data = load_policy(target)
+    data = load_policy(target, ctx.questions)
     pending = sum(r["decision"] == "pending" for r in data["rules"])
     log(f"policy-check: {len(data['rules'])} rules valid; {pending} pending")
     return 0
@@ -272,7 +272,7 @@ def cmd_policy_check(ctx, args):
 
 def cmd_policy_render(ctx, args):
     target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
-    data = load_policy(target)
+    data = load_policy(target, ctx.questions)
     render_policy(data, ctx.p("out/APPROVED_POLICY.md"), ctx.p("out/AGENTS.md"))
     log("policy-render: wrote approved policy and coding-agent guidance")
     return 0
@@ -280,8 +280,8 @@ def cmd_policy_render(ctx, args):
 
 def cmd_conform(ctx, args):
     target = Path(args.rules) if args.rules else ctx.p("policy/rules.json")
-    data = load_policy(target)
-    advisories, findings = conform(data, args.target_repo, ctx.cfg["areas"])
+    data = load_policy(target, ctx.questions)
+    advisories, findings = conform(data, args.target_repo, ctx.cfg["areas"], ctx.questions, ctx.cfg["exclude_globs"])
     for rule_id in advisories:
         log(f"advisory: {rule_id} is owner-approved but has no blocking check")
     for path, line, rule_id, message in findings:

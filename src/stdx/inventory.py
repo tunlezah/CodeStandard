@@ -311,12 +311,24 @@ def inventory_repo(cfg, repo):
         raise SystemExit(f"repo {repo['name']}: a commit is pinned but {root} is not a git checkout")
     paths = _list_paths(root)
     info["tooling"], info["ci_files"] = _tooling(root, paths)
+    info["files"], info["skipped_other"], info["skipped_links"] = classify_files(cfg, root, paths, changes, cutoff)
+    return info
+
+
+def classify_files(cfg, root, paths, changes=None, cutoff=None):
+    """Return (entries, skipped_other, skipped_links) for the listed paths under root.
+
+    Each entry gives a file's language, role, areas, size and status: 'in', or why it is left out.
+    changes maps paths to their last commit time; a file last changed before cutoff is stale.
+    """
+    changes = changes or {}
+    entries, skipped_other, skipped_links = [], 0, 0
     beside = languages_beside(root, paths)
     for rel in sorted(paths):
         full = repo_file(root, rel)
         if full is None:
             # policy: symbolic links and submodule links are never followed or read
-            info["skipped_links"] += (root / rel).is_symlink()
+            skipped_links += (root / rel).is_symlink()
             continue
         name = rel.rsplit("/", 1)[-1]
         ext = Path(name).suffix.lower()
@@ -324,7 +336,7 @@ def inventory_repo(cfg, repo):
         if lang is None and ext in (".md", ".rst", ".txt") and DOC_NAME.search(name):
             lang = "doc"
         if lang is None:
-            info["skipped_other"] += 1
+            skipped_other += 1
             continue
         entry = {
             "path": rel,
@@ -363,8 +375,8 @@ def inventory_repo(cfg, repo):
                     entry["status"] = "excluded:minified"
                 elif cutoff and lang != "doc" and changes.get(rel, cutoff) < cutoff:
                     entry["status"] = "excluded:stale"
-        info["files"].append(entry)
-    return info
+        entries.append(entry)
+    return entries, skipped_other, skipped_links
 
 
 def run_inventory(ctx, only_repo=None):

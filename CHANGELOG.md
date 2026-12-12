@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `stdx conform` has a `measured` check for every language stdx reads. An owner who accepts a rule such as
+  `c:NAM-01` or `cpp:CPP-03` can name the option it asks for, `"params": {"option": "snake_case"}`, and
+  conform runs the measure stage's scripts over the target repo and reports, with its file and line, each
+  script answer to that question that is not the option or one listed in `"accept"`. `stdx policy-check`
+  refuses an option the question does not have, and a language in which no script answers the question.
+  The check reads only the files inventory would put in scope, so vendored, generated and excluded files
+  are not held to the rule. Advisory rules for languages other than Python are now reported when the target
+  repo has files in them, and a rule's roles are read from a file's path inside the repo, not from the
+  directories above it, so a repo kept under a `tests` directory is no longer all test code.
 - Added a C++ question pack, CPP-01 to CPP-15, answered by script over every C++ file: the header guard,
   `using namespace` in headers or source files, whether an object made on the heap is owned by a smart pointer
   or by `new` and `delete`, `override` or `final` on a method that overrides a base class's, `explicit` on a
