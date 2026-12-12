@@ -111,6 +111,23 @@ class ScriptEvidenceTest(unittest.TestCase):
         self.assertEqual(naming["evidence_share"], 0.15)
         self.assertEqual((naming["standing"], naming["winner"]), ("consensus", "snake_case"))
 
+    def test_a_manifest_is_one_piece_of_evidence_for_its_repo(self):
+        # a repo has one requirements file however many source files it has; two repos that agree are a rule
+        tmp = Path(tempfile.mkdtemp(prefix="stdx-tally-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        config = 'min_files_per_language = 1\nrecency_months = 0\n[model]\nmode = "mock"\n'
+        for name in ("a", "b"):
+            (tmp / name / "src").mkdir(parents=True)
+            (tmp / name / "requirements.txt").write_text("requests==2.31.0\nurllib3==2.2.1\n")
+            for i in range(4):
+                (tmp / name / "src" / f"m{i}.py").write_text(f"def load_item_{i}(key):\n    return key\n")
+            config += f'[[repos]]\nname = "{name}"\npath = "{name}"\n'
+        (tmp / "stdx.toml").write_text(config)
+        self.assertEqual(main(["--config", str(tmp / "stdx.toml"), "run-all", "--no-checkpoints"]), 0)
+        pinning = read_json(tmp / "stdx-work" / "tallies" / "tallies.json")["languages"]["python"]["DEP-05"]
+        self.assertEqual((pinning["standing"], pinning["winner"]), ("consensus", "exact"))
+        self.assertEqual((pinning["files_with_evidence"], pinning["files_asked"]), (2, 2))
+
     def test_every_file_a_script_answered_about_counts_as_asked(self):
         # function naming is a question about source files, and the script also reads the helpers in test files
         files = {"load.py": "def load_item(key):\n    return key\n"}

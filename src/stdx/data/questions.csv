@@ -52,7 +52,7 @@ DEP-01,DEP,src,model,,Which import form is used?,absolute;relative;wildcard
 DEP-02,DEP,src,model,,Where does configuration come from?,environment;config_file;cli_arguments;hard_coded
 DEP-03,DEP,src,model,,How is a module's public interface marked?,explicit_export_list;everything_public*
 DEP-04,DEP,src,model,,How are external commands run?,library_api;argument_list;shell_string
-DEP-05,DEP,any,script,,How are dependency versions pinned?,exact;range;unpinned
+DEP-05,DEP,repo,script,,How are dependency versions pinned?,exact;range;unpinned
 TST-01,TST,test,script,,Where do tests live?,separate_tree;beside_source;in_source_file
 TST-02,TST,test,model,,Is an arrange-act-assert structure visible?,visible;not_visible*
 TST-03,TST,test,model,,Where does test data come from?,fixtures_or_factories;inline_literals;external_files

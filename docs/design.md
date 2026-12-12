@@ -94,7 +94,7 @@ and avoid-pattern hits in them are counted separately.
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | Go | `lang_go.py`: declarations read from the tokens of `lexing.py`, checked against `go/parser` |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage, TST-01 tests inside a source file | Rust | `lang_rust.py`: items read from the tokens of `lexing.py`, checked against `syn`. Test code, and names that a C interface decides, are not judged. |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
-| DEP-05 version pinning | Python | `requirements*.txt` at the repo root |
+| DEP-05 version pinning | Python | `requirements*.txt` at the repo root; one answer for each repo |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 | Function length | Go, Rust | `lang_go.py`, `lang_rust.py` |

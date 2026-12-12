@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Dependency pinning (DEP-05) is judged once per repo, like the other questions a manifest answers. It was
+  judged per file, so a repo's one requirements file never reached the three files a repo needs to vote, and
+  the question always ended as "not enough evidence". It is no longer put to the model with source files of a
+  language that has no reader for manifests: a source file does not show how versions are pinned.
 - The repo outline carries an import graph for Rust: which module files use which, with the cycles and the most
   used modules. A path is followed to the longest module that has a file of its own, from `use` declarations
   and from paths spelled out in the code; `super` and `self` are counted from the inline module they stand in;

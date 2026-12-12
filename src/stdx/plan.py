@@ -27,7 +27,7 @@ from .util import (
 GROUP_APPLIES = {
     "src": ("src", "any"),
     "test": ("test", "any"),
-    "doc": ("src", "test", "any"),
+    "doc": ("src", "test", "any", "repo"),
     "outline": ("outline",),
 }
 
