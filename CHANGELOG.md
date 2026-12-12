@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- Added a C++ question pack, CPP-01 to CPP-15, answered by script over every C++ file: the header guard,
+  `using namespace` in headers or source files, whether an object made on the heap is owned by a smart pointer
+  or by `new` and `delete`, `override` or `final` on a method that overrides a base class's, `explicit` on a
+  converting constructor, `enum class`, an unnamed namespace or `static` for a function only its own file uses,
+  `nullptr` or `NULL`, named or C casts, `using` or `typedef` aliases, the test framework, `const` on accessors,
+  `<cstdio>` or `<stdio.h>`, the unbounded string functions, and `constexpr` or `#define` constants. Overrides
+  and inheritance are judged against the classes of the whole repo, and a function's linkage against the
+  declarations in the repo's other files. An implicit converting constructor marked `NOLINT` is an exception
+  its author made, and is not counted. Test files answer only the questions about tests, headers, aliases and
+  comments.
+- For C++, scripts also answer thirteen questions from the core bank: STR-01, STR-02, ERR-02, NAM-07, DOC-02,
+  DOC-07, DOC-09, SEC-06, ERR-08, TYP-02, TYP-06, TYP-10 and DEP-04. STR-01, STR-02 and ERR-02 are now
+  `source=script` in the bank; other languages are still asked them. On the five C++ repos the plan asks the
+  model 1,576 C++ questions instead of 2,121, in 535 calls instead of 554, and its input falls from 7,627,730
+  to 7,324,871 tokens: SEC-06 was the only security question asked of test files, so those 19 calls go. The
+  documentation calls ask about 105 questions instead of 90, one more for each pack question. Script answers
+  for C++ rise from 5,231 to 17,008, and each of the 10,573 that cite a line, in 1,215 files, cites one that
+  holds its anchor.
 - The measure stage reads C++ with the reader, as it reads C (`lang_cpp.py`). Scripts now answer NAM-01 to
   NAM-04, NAM-08 and DOC-01 for C++: local variable names, the marks on private and protected data members
   (`count_`, `m_count`, `mCount`, or the access label alone) and doc comments are newly measured, and

@@ -19,8 +19,8 @@ DOC-07,DOC,any,script,,How are TODO and FIXME markers written?,with_owner_or_tic
 DOC-08,DOC,src,model,,Is commented-out code present?,present;absent*
 DOC-09,DOC,src,script,,Are banner comments used to split a file into sections?,used;not_used*
 DOC-10,DOC,src,script,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
-STR-01,STR,src,model,,What is the main organising unit?,free_functions;classes
-STR-02,STR,src,model,,How deep is inheritance?,one_level;two_or_more;none*
+STR-01,STR,src,script,,What is the main organising unit?,free_functions;classes
+STR-02,STR,src,script,,How deep is inheritance?,one_level;two_or_more;none*
 STR-03,STR,src,model,,How do functions get their dependencies?,passed_in;created_inside;module_globals
 STR-04,STR,src,model,,How are many parameters handled?,long_parameter_lists;grouped_in_object;named_or_keyword_only
 STR-05,STR,src,model,,How is nesting kept down?,guard_clauses_early_return;nested_conditionals
@@ -30,7 +30,7 @@ STR-08,STR,src,model,,In what order do things appear in a file?,public_first;cal
 STR-09,STR,src,model,,How are imports grouped?,grouped_stdlib_thirdparty_local;single_sorted_block;unsorted
 STR-10,STR,src,model,,Are blank lines used to separate steps inside functions?,used;not_used*
 ERR-01,ERR,src,model,,How are failures signalled?,exceptions;return_codes;result_types
-ERR-02,ERR,src,model,,How broad are catch blocks?,specific_types;catch_all
+ERR-02,ERR,src,script,,How broad are catch blocks?,specific_types;catch_all
 ERR-03,ERR,src,model,,What happens to a caught error?,logged_and_reraised;wrapped_with_context;converted_to_return_value;swallowed
 ERR-04,ERR,src,model,,Are custom error types defined?,defined;not_defined*
 ERR-05,ERR,src,model,,How is logging done?,logging_framework;print_statements;custom_wrapper
@@ -136,3 +136,18 @@ C-21,STR,src,script,c,Where are local variables declared?,top_of_block;after_sta
 C-22,TST,test,script,c,Which test framework do C tests use?,unity;cmocka;check;criterion;cunit;other_library;own_macros_or_assert
 C-23,SEC,src,script,c,Are alloca or variable-length arrays used?,used;not_used*
 C-24,ERR,src,script,c,What does a function return to report failure?,minus_one;negative_errno;error_code_constant;null_pointer
+CPP-01,STR,any,script,cpp,How is a header protected against being included twice?,ifndef_guard;pragma_once;no_guard*
+CPP-02,DEP,src,script,cpp,Where is a whole namespace brought in with using namespace?,in_headers;in_source_files;not_used*
+CPP-03,SEC,src,script,cpp,How is an object made on the heap owned?,smart_pointers;new_and_delete
+CPP-04,STR,src,script,cpp,Does a method that overrides a base class method say override or final?,marked;not_marked
+CPP-05,STR,src,script,cpp,Is a constructor that converts one value into its class marked explicit?,explicit;implicit
+CPP-06,TYP,src,script,cpp,Are enumerations scoped with enum class?,enum_class;plain_enum
+CPP-07,STR,src,script,cpp,How is a function that only its own source file uses kept internal?,anonymous_namespace;static;not_internal
+CPP-08,TYP,src,script,cpp,How is a null pointer written?,nullptr;NULL
+CPP-09,TYP,src,script,cpp,How are casts written?,named_casts;c_style_casts
+CPP-10,TYP,any,script,cpp,How is a type alias written?,using;typedef
+CPP-11,TST,test,script,cpp,Which test framework do C++ tests use?,googletest;catch2;doctest;boost_test;other_library;own_macros_or_assert
+CPP-12,TYP,src,script,cpp,Is a method that only reads its object marked const?,const;not_const
+CPP-13,DEP,any,script,cpp,"Is a C standard header included by its C++ name, such as <cstdio>, or its C name, such as <stdio.h>?",cpp_names;c_names
+CPP-14,SEC,src,script,cpp,"Are the unbounded string functions such as strcpy, strcat, sprintf and gets called?",unbounded;bounded_only;neither*
+CPP-15,TYP,src,script,cpp,"Is a constant a #define, or a const or constexpr variable?",constexpr_or_const;define_macros

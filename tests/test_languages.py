@@ -3575,5 +3575,225 @@ class CppMeasureTest(Tmp):
         self.assertIn("OrderBook::addOrder(name)", outline)
 
 
+
+IDIOMS_HPP = """#ifndef SHAPES_H_
+#define SHAPES_H_
+#include <memory>
+#include <stdio.h>
+#include <cstring>
+#include <thread>
+
+using namespace std;
+
+#define MAX_SHAPES 8
+constexpr int kSides = 4;
+typedef int Count;
+using Size = unsigned long;
+enum Color { kRed, kBlue };
+enum class Mode { kFill, kLine };
+
+class Shape {
+ public:
+  virtual ~Shape();
+  virtual double Area() const = 0;
+  virtual void Draw();
+};
+
+class Square : public Shape {
+ public:
+  explicit Square(double side);
+  Square(int side, int scale = 1);
+  Square(const Square& other);
+  double Area() const override;
+  void Draw();
+  double side() { return side_; }
+  bool is_filled() const { return m_filled; }
+  double& slot() { return side_; }
+
+ private:
+  double side_;
+  bool m_filled;
+};
+
+class Tile final : public Square {
+  double Area() const final;
+};
+
+#endif  // SHAPES_H_
+"""
+
+IDIOMS_CC = """#include "shapes.h"
+
+#include <cassert>
+
+namespace {
+int Clamp(int value) { return value < 0 ? 0 : value; }
+}  // namespace
+
+static int Twice(int value) { return value * 2; }
+
+int Loose(int value) { return value; }
+
+int g_drawn = 0;
+
+void Square::Draw() {
+  auto copy = std::make_unique<Square>(1.0);
+  std::unique_ptr<Square> held(new Square(2.0));
+  Square* raw = new Square(3.0);
+  delete raw;
+  char name[8];
+  strcpy(name, "sq");
+  int whole = (int)side_ + static_cast<int>(side_);
+  const char* text = (const char *)name;
+  (void)text;
+  if (raw == NULL || held == nullptr) {
+    return;
+  }
+  try {
+    g_drawn += Clamp(whole) + Twice(whole) + Loose(whole) + Shared(whole);
+  } catch (const std::bad_alloc&) {
+    throw;
+  } catch (const std::exception& error) {
+  }
+  std::thread worker([] {});
+  assert(whole >= 0);
+}
+
+int Shared(int value) { return value; }
+"""
+
+IDIOMS_TEST_CC = """#include "gtest/gtest.h"
+#include "shapes.h"
+
+// TODO(ana): cover tiles
+TEST(SquareTest, HasFourSides) {
+  EXPECT_EQ(kSides, 4);
+}
+"""
+
+SHAPES_REPO = {
+    "src/shapes.h": IDIOMS_HPP,
+    "src/shapes.cc": IDIOMS_CC,
+    "src/report.cc": "int Shared(int value);\nint Report() { return Shared(1); }\n",
+    "tests/test_util.h": "#pragma once\n#include <gtest/gtest.h>\n",
+    "tests/shapes_test.cc": IDIOMS_TEST_CC,
+    "tests/tile_test.cc": '#include "test_util.h"\nTEST(TileTest, Draws) { EXPECT_TRUE(true); }\n',
+}
+
+
+class CppPackTest(Tmp):
+    def options(self, text, path, context=None):
+        found = {}
+        for qid, option, line, anchor in lang_cpp.measure(text, path, context)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def context(self):
+        """Write the shapes repo and return what its files tell each other."""
+        self.write_repo(SHAPES_REPO)
+        return lang_cpp.repo_context(self.tmp / "repo", [(path, "cpp") for path in SHAPES_REPO])
+
+    def test_a_header_is_read_for_its_classes_and_declarations(self):
+        found = self.options(IDIOMS_HPP, "src/shapes.h")
+        self.assertEqual(found["CPP-01"], {"ifndef_guard": (1, "#ifndef SHAPES_H_")})
+        self.assertEqual(found["CPP-02"], {"in_headers": (8, "namespace std")})
+        # Draw overrides Shape::Draw without saying so; Tile's Area says final
+        self.assertEqual(found["CPP-04"], {"marked": (29, "Area"), "not_marked": (30, "Draw")})
+        # the copy constructor converts nothing; 'Square(int side, int scale = 1)' takes one argument
+        self.assertEqual(found["CPP-05"], {"explicit": (26, "Square"), "implicit": (27, "Square")})
+        self.assertEqual(found["CPP-06"], {"plain_enum": (14, "Color"), "enum_class": (15, "Mode")})
+        self.assertEqual(found["CPP-10"], {"typedef": (12, "Count"), "using": (13, "Size")})
+        # slot hands out a reference that changes the square, and is no accessor
+        self.assertEqual(found["CPP-12"], {"not_const": (31, "side"), "const": (32, "is_filled")})
+        self.assertEqual(found["CPP-13"], {"c_names": (4, "stdio.h"), "cpp_names": (5, "cstring")})
+        self.assertEqual(found["CPP-15"], {"define_macros": (10, "MAX_SHAPES"), "constexpr_or_const": (11, "kSides")})
+        self.assertEqual(
+            found["STR-02"], {"none": (17, "Shape"), "one_level": (24, "Square"), "two_or_more": (40, "Tile")}
+        )
+        self.assertEqual(found["NAM-07"], {"not_prefixed": (37, "m_filled")})  # judged as 'filled'
+        self.assertEqual(found["TYP-10"], {"threads": (6, "thread")})
+
+    def test_a_source_file_is_read_for_what_its_bodies_do(self):
+        found = self.options(IDIOMS_CC, "src/shapes.cc")
+        self.assertEqual(found["CPP-02"], {"not_used": (0, "")})
+        # 'held(new Square(2.0))' hands the new square to a smart pointer
+        self.assertEqual(found["CPP-03"], {"smart_pointers": (16, "make_unique"), "new_and_delete": (18, "new")})
+        self.assertEqual(found["CPP-07"], {"anonymous_namespace": (6, "Clamp"), "static": (9, "Twice")})
+        self.assertEqual(found["CPP-08"], {"NULL": (25, "NULL"), "nullptr": (25, "nullptr")})
+        self.assertEqual(found["CPP-09"], {"c_style_casts": (22, "("), "named_casts": (22, "static_cast")})
+        self.assertEqual(found["CPP-14"], {"unbounded": (21, "strcpy")})
+        self.assertEqual(found["ERR-02"], {"specific_types": (30, "catch"), "catch_all": (32, "catch")})
+        self.assertEqual(found["ERR-08"], {"used": (35, "assert")})
+        self.assertEqual(found["STR-01"], {"free_functions": (6, "Clamp"), "classes": (15, "Draw")})
+        self.assertEqual(found["TYP-02"], {"present": (13, "g_drawn")})
+        self.assertEqual(found["TYP-10"], {"threads": (34, "thread")})
+
+    def test_what_the_repo_declares_decides_what_is_internal(self):
+        context = self.context()
+        self.assertEqual(context["declared"]["Shared"], {"src/report.cc"})
+        self.assertEqual(context["classes"]["Square"], (["Shape"], {"Area"}))
+        found = self.options(IDIOMS_CC, "src/shapes.cc", context)
+        # report.cc declares Shared, so only Loose is used by its own file alone and not kept internal
+        expected = {"anonymous_namespace": (6, "Clamp"), "static": (9, "Twice"), "not_internal": (11, "Loose")}
+        self.assertEqual(found["CPP-07"], expected)
+        derived = "#include \"shapes.h\"\nclass Disc : public Shape {\n  void Draw();\n};\n"
+        self.assertEqual(self.options(derived, "src/disc.h", context)["CPP-04"], {"not_marked": (3, "Draw")})
+        self.assertNotIn("CPP-04", self.options(derived, "src/disc.h"))  # Shape is not known without the repo
+
+    def test_a_test_file_answers_only_the_questions_about_tests_and_comments(self):
+        found = self.options(IDIOMS_TEST_CC, "tests/shapes_test.cc")
+        self.assertEqual(found["CPP-11"], {"googletest": (1, "gtest/gtest.h")})
+        self.assertEqual(found["DOC-07"], {"with_owner_or_ticket": (4, "TODO(ana): cover tiles")})
+        self.assertFalse({"CPP-03", "CPP-09", "STR-01", "ERR-08", "TYP-02"} & set(found))
+        context = self.context()
+        through = self.options(SHAPES_REPO["tests/tile_test.cc"], "tests/tile_test.cc", context)
+        self.assertEqual(through["CPP-11"], {"googletest": (0, "")})  # through test_util.h
+        fixture = self.options("TEST_F(TileTest, Draws) {\n  EXPECT_TRUE(true);\n}\n", "tests/fixture_test.cc")
+        self.assertEqual(fixture["CPP-11"], {"googletest": (1, "TEST_F")})
+        plain = self.options("int main() { return 0; }\n", "tests/plain_test.cc")
+        self.assertEqual(plain["CPP-11"], {"own_macros_or_assert": (0, "")})
+
+    def test_what_is_not_a_cast_an_owner_or_an_override(self):
+        text = (
+            "class Base { public: virtual void Run(); };\n"
+            "void Use(Base* base, int n) {\n"
+            "  size_t size = sizeof(int) * (n);\n"
+            "  auto call = [](int) { return 0; };\n"
+            "  if (n) Use(base, (n));\n"
+            "  char* place = new (buffer) char[4];\n"
+            "  void* plain = ::operator new(8);\n"
+            "  Base* nothrow = new (std::nothrow) Base;\n"
+            "}\n"
+            "struct Data { int count; };\n"
+            "class Holder { Holder(const Holder&) = delete; Holder(Holder&&); Holder(std::initializer_list<int>); };\n"
+        )
+        found = self.options(text, "src/use.cc")
+        self.assertNotIn("CPP-09", found)  # sizeof, a lambda's parameters and brackets around a value
+        self.assertEqual(found["CPP-03"], {"new_and_delete": (8, "new")})  # placement new builds in owned memory
+        self.assertNotIn("CPP-05", found)
+        self.assertEqual(found["STR-02"], {"none": (1, "Base")})  # Data holds data; Holder has no base and no method
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        context = self.context()
+        for path in SHAPES_REPO:
+            lines = SHAPES_REPO[path].splitlines()
+            for qid, option, line, anchor in lang_cpp.measure(SHAPES_REPO[path], path, context)["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (path, qid, option))
+
+    def test_a_cpp_repo_asks_the_model_nothing_the_pack_answers(self):
+        config = self.write_repo(SHAPES_REPO)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        self.assertEqual(main(["--config", config, "check"]), 0)
+        work = self.tmp / "stdx-work"
+        asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "cpp" for q in call["qids"]}
+        self.assertEqual({q for q in asked if q.startswith("CPP-")}, set())
+        self.assertFalse({"STR-01", "STR-02", "ERR-02", "DOC-02", "TYP-06", "ERR-08", "TYP-02"} & asked)
+        tallies = read_json(work / "tallies" / "tallies.json")["languages"]["cpp"]
+        self.assertEqual((tallies["CPP-11"]["winner"], tallies["CPP-11"]["sources"]), ("googletest", ["script"]))
+        self.assertEqual(tallies["CPP-01"]["standing"], "split")  # shapes.h has an #ifndef guard, test_util.h not
+        self.assertIn("#### CPP-11", read_text(work / "out" / "CODING_STANDARD.md"))
+
+
 if __name__ == "__main__":
     unittest.main()
