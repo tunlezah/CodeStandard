@@ -93,6 +93,13 @@ SIGNATURES = {
             ctypes.POINTER(ctypes.c_uint),
         ],
     ),
+    "clang_getFileLocation": (
+        None,
+        [
+            Location, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+            ctypes.POINTER(ctypes.c_uint),
+        ],
+    ),
     "clang_isCursorDefinition": (ctypes.c_uint, [Cursor]),
     "clang_Cursor_getStorageClass": (ctypes.c_int, [Cursor]),
     "clang_Cursor_isAnonymous": (ctypes.c_uint, [Cursor]),
@@ -145,6 +152,14 @@ def place(lib, location):
     line, column = ctypes.c_uint(), ctypes.c_uint()
     lib.clang_getExpansionLocation(location, None, ctypes.byref(line), ctypes.byref(column), None)
     return line.value, column.value
+
+
+def written_at(lib, location):
+    """Return (file handle, line, column) of a location where the file writes it: in a macro's argument,
+    where the argument is written, not where the macro is called."""
+    handle, line, column = ctypes.c_void_p(), ctypes.c_uint(), ctypes.c_uint()
+    lib.clang_getFileLocation(location, ctypes.byref(handle), ctypes.byref(line), ctypes.byref(column), None)
+    return handle.value, line.value, column.value
 
 
 def file_of(lib, location):

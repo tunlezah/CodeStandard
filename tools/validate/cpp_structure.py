@@ -164,10 +164,21 @@ def their_facts(lib, unit, path, text):
         """True for a member of the class it is written in; a friend defined there is not one."""
         return lexically_in_class(cursor) and kind_of(lib.clang_getCursorSemanticParent(cursor)) in CLASS_KINDS
 
+    def argument_name(cursor):
+        """(name, line) of a variable that the file writes in the arguments of a macro call, as in
+        'TRACE(int count = 0)', where clang places it at the call; None for any other."""
+        handle, line, column = libclang.written_at(lib, lib.clang_getCursorLocation(cursor))
+        spelled = spelling(cursor)
+        held = lines[line - 1].decode("utf-8", errors="replace")[column - 1 :] if handle == main and line else ""
+        word = IDENTIFIER.match(held)
+        return (spelled, line) if spelled and word and word.group() == spelled else None
+
     def add_locals(cursor):
         for child in libclang.children(lib, cursor):
             if child.kind == libclang.VARIABLE and in_main(child) and written_name(child):
                 facts["local variables"].add((written_name(child), where(child)[0]))
+            elif child.kind == libclang.VARIABLE and argument_name(child):
+                facts["local variables"].add(argument_name(child))
             if child.kind not in FUNCTION_KINDS and child.kind != libclang.FUNCTION_TEMPLATE:
                 add_locals(child)
 
@@ -321,7 +332,8 @@ def settle(theirs, found, code_lines, skipped):
     A function may begin above the line clang reports, on lines that hold macro names alone,
     attributes alone or the heads of outer templates, with directives among them, or at an
     attribute that runs over several lines to the one clang reports; a parameter
-    whose name a macro writes may have any name; the access of a member below a macro call in its
+    whose name a macro writes may have any name, and parameters that a macro writes whole,
+    'Run(int closure DEBUG_ARGS)', are in neither list; the access of a member below a macro call in its
     class is unknown, as the macro may write a label; a member under an #if branch clang did not
     read is stdx's alone, and so is the end of a body that closes in one.
     """
@@ -368,7 +380,8 @@ def settle(theirs, found, code_lines, skipped):
     for fact in list(theirs["parameters"]):
         function, names = functions.get(fact[:3]), fact[3]
         ours = tuple(name for name, _ in function["params"]) if function else ()
-        if function and None in names and len(names) == len(ours) and all(a in (None, b) for a, b in zip(names, ours)):
+        same = len(names) == len(ours) and all(a in (None, b) for a, b in zip(names, ours))
+        if function and None in names and (same or tuple(name for name in names if name is not None) == ours):
             theirs["parameters"].discard(fact)
             theirs["parameters"].add((*fact[:3], ours))
 
