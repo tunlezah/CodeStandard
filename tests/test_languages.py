@@ -2541,6 +2541,22 @@ class CppScanTest(unittest.TestCase):
             [("image", "py::array_t<int, py::array::c_style | py::array::forcecast>")],
         )
 
+    def test_a_literal_operator_is_named_with_its_suffix(self):
+        text = (
+            'long double operator""_km(long double v) { return v * 1000; }\n'
+            'unsigned operator "" _bits(unsigned long long v) { return v; }\n'
+            'namespace units { std::string operator""_s(const char* s, size_t n) { return {s, n}; } }\n'
+            'double far() { return 2.0_km + f("x"_s, \'c\'_ch); }\n'
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        functions = [(f["owner"], f["name"], f["kind"], [name for name, _ in f["params"]]) for f in found["functions"]]
+        operators = [("", 'operator""_km', "operator", ["v"]), ("", 'operator""_bits', "operator", ["v"])]
+        operators.append(("", 'operator""_s', "operator", ["s", "n"]))
+        self.assertEqual(functions, [*operators, ("", "far", "function", [])])
+        # the lexer keeps a suffix in its literal; the reader of structure sees it as the word after the value
+        words = [tok[0] for tok in lang_cfamily.code_tokens(text.splitlines()[3], "cpp", lang_cfamily.CODE)]
+        self.assertEqual(words[-9:], ["(", '"', "_s", ",", '"', "_ch", ")", ";", "}"])
+
     def test_a_class_and_its_members(self):
         shelf = next(t for t in self.found["types"] if t["name"] == "Shelf")
         self.assertEqual(

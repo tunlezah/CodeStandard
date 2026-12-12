@@ -16,7 +16,9 @@
   `R"""( ... )"""`, was read as an empty string and then code, so a bracket in its text went unpaired
   and the reader left the file unread: matplotlib's `ft2font_wrapper.cpp` is one. A literal with a suffix, `"x"_a`, `"text"sv` or
   `'c'_ch`, now keeps its suffix, which was read as a word of code; a word that is not a suffix, as in
-  `"%"PRIu64`, is still a token of its own, and C literals take no suffix.
+  `"%"PRIu64`, is still a token of its own, and C literals take no suffix. The reader of structure still
+  sees a suffix as the word after its value, so a literal operator is named as clang names it,
+  `operator""_km`, now also when a space stands before the suffix, `operator"" _km`, as in pybind11.
 - A model answer whose anchor is only a keyword of Go, Rust or C++, such as `defer`, `range`, `mut`,
   `match`, `unsafe`, `constexpr`, `typename` or `noexcept`, is now refused as one that is only a Python or
   C keyword already was: the word is on too many lines to show which one the answer means. The parser takes

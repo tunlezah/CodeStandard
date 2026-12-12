@@ -111,13 +111,18 @@ def code_tokens(text, lang, pattern):
 
     pattern splits code into tokens. Comments are left out, and each string or character literal
     comes back as the single token '"', with its span, so a reader of structure sees that a value
-    stands there without reading what it says.
+    stands there without reading what it says. A C++ literal's suffix follows it as a word of its own,
+    '"' and '_km', so a literal operator is named as clang names it, operator""_km.
     """
     out, pos = [], 0
     for kind, start, end in tokens(text, lang) + [("end", len(text), len(text))]:
         out += [(match.group(), match.start(), match.end()) for match in pattern.finditer(text, pos, start)]
         if kind in ("string", "char"):
-            out.append(('"', start, end))
+            literal = text[start:end]
+            cut = start + max(literal.rfind('"'), literal.rfind("'")) + 1 if lang == "cpp" else end
+            out.append(('"', start, cut))
+            if cut < end:
+                out.append((text[cut:end], cut, end))
         pos = end
     return out
 

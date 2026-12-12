@@ -765,8 +765,12 @@ def cpp_function_header(part, pairs):
         if symbol + 1 < len(part) and part[symbol][0] == "(" and part[symbol + 1][0] == ")":
             symbol += 2  # operator()
         elif symbol < len(part) and not is_word(part[symbol][0]):
-            while symbol + 1 < len(part) and part[symbol + 1][1] == part[symbol][2] and part[symbol + 1][0] != "(":
-                symbol += 1  # 'operator<< <T>(' names operator<<, its template's arguments apart
+            # 'operator<< <T>(' names operator<<, its template's arguments apart; 'operator "" _km(' names
+            # operator""_km, the suffix apart or not
+            while symbol + 1 < len(part) and part[symbol + 1][0] != "(" and (
+                part[symbol + 1][1] == part[symbol][2] or part[symbol][0] == '"'
+            ):
+                symbol += 1
             symbol += 1
         opened = next((position for position in top if position >= symbol and part[position][0] == "("), None)
         if opened is None:
