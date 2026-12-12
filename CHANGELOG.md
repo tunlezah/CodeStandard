@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added `stdx.lexing`: lexers for C, C++, Go and Rust that find every comment and literal and return the code
+  with them blanked, column for column. They handle C++ raw strings and digit separators, Go raw strings, and
+  Rust nested comments, raw strings and lifetimes. `tools/validate/check_tokens.py` compares them with the
+  Go scanner, clang and the Rust tokenizer; on the test corpus all 911 files and 462,002 tokens agree.
 - `anchor_in` is `comment_or_string` only when the anchor lies wholly inside a comment or a string. An anchor
   that covered code and a string literal, such as `os.environ["KEY"]`, was marked as not being code.
 - The C measurer no longer reads a call after `return` or `else` as a function definition. The names of

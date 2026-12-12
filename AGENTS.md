@@ -25,6 +25,7 @@ These rules are for coding agents, including small models, and for people. Read 
 | A prompt | `src/stdx/prompts/*.txt` | rerun the pilot; note the effect in `CHANGELOG.md` |
 | How model lines are accepted | `src/stdx/parse.py` | `tests/test_parse.py` |
 | A script measurement | `src/stdx/measure.py`, `src/stdx/lang_python.py` | `tests/test_measure.py` |
+| How C, C++, Go or Rust is read | `src/stdx/lexing.py`, `src/stdx/lang_*.py` | `tests/test_languages.py`, then `tools/validate/` against the real toolchain |
 | Standing rules or deviations | `src/stdx/tally.py` | `tests/test_tally.py` |
 | The rendered document | `src/stdx/render.py` | `tests/test_pipeline.py` |
 | A command or flag | `src/stdx/cli.py` | `tests/test_pipeline.py` |
