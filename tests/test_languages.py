@@ -3,11 +3,12 @@
 import csv
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import cargo, lang_go, lang_rust
+from stdx import cargo, lang_go, lang_rust, pack_rust
 from stdx.cli import main
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
@@ -961,7 +962,16 @@ class RustScanTest(unittest.TestCase):
     def test_crate_attributes_and_unsafe_blocks(self):
         self.assertEqual(self.found["crate_attrs"], ["forbid(unsafe_code)", "warn(missing_docs)"])
         # an unsafe function is not an unsafe block; the second block says why above it
-        self.assertEqual(self.found["unsafe_blocks"], [(62, False), (69, True)])
+        self.assertEqual(self.found["unsafe_blocks"], [(62, "bare"), (69, "marked")])
+        self.assertEqual(self.found["crate_attr_lines"], [2, 3])
+        explained = "fn f() {\n    // the pointer was checked above\n    unsafe { go() }\n}\n"
+        self.assertEqual(lang_rust.scan(explained)["unsafe_blocks"], [(3, "explained")])
+
+    def test_documentation_spans(self):
+        spans = {f["name"]: f["doc_span"] for f in self.found["functions"] if f["doc_span"]}
+        self.assertEqual(spans, {"load": (36, 36), "new": (51, 51)})
+        between = "#[inline]\n/// Runs.\n/// Twice.\n#[must_use]\npub fn run() {}\n"
+        self.assertEqual(lang_rust.scan(between)["functions"][0]["doc_span"], (2, 3))
 
 
 NAMES_RS = """//! Order store.
@@ -1326,6 +1336,10 @@ class CargoTest(Tmp):
         "[target.'cfg(unix)'.dependencies]\nnix = \"=0.29.0\"\n\n[dev-dependencies.tempfile]\nversion = \"3\"\n"
     )
 
+    def pinning(self, paths):
+        """Return the DEP-05 answers for the repo whose Rust files are paths."""
+        return [a for a in lang_rust.repo_answers(self.tmp / "repo", paths) if a[1] == "DEP-05"]
+
     def test_how_one_dependency_is_pinned(self):
         self.assertEqual(cargo.pinning("1.2"), "range")  # cargo reads a bare version as ^1.2
         self.assertEqual(cargo.pinning({"version": "~1.2", "features": ["x"]}), "range")
@@ -1341,7 +1355,7 @@ class CargoTest(Tmp):
     def test_each_manifest_reports_how_its_own_dependencies_are_pinned(self):
         files = {"Cargo.toml": self.WORKSPACE, "app/Cargo.toml": self.MEMBER, "app/src/main.rs": "fn main() {}\n"}
         self.write_repo(files)
-        answers = lang_rust.repo_answers(self.tmp / "repo", ["app/src/main.rs"])
+        answers = self.pinning(["app/src/main.rs"])
         self.assertEqual(
             sorted(answers),
             [
@@ -1359,12 +1373,12 @@ class CargoTest(Tmp):
     def test_the_dominant_way_is_reported_alone(self):
         many = "[dependencies]\n" + "".join(f'crate{i} = "1.{i}"\n' for i in range(19)) + 'odd = "=2.0.0"\n'
         self.write_repo({"Cargo.toml": many, "src/lib.rs": "pub fn run() {}\n"})
-        answers = lang_rust.repo_answers(self.tmp / "repo", ["src/lib.rs"])
-        self.assertEqual(answers, [("Cargo.toml", "DEP-05", "range", 2, "crate0")])
+        self.assertEqual(self.pinning(["src/lib.rs"]), [("Cargo.toml", "DEP-05", "range", 2, "crate0")])
 
     def test_a_manifest_that_is_not_toml_is_left_out(self):
         self.write_repo({"Cargo.toml": "[dependencies\nserde = 1\n", "src/lib.rs": "pub fn run() {}\n"})
-        self.assertEqual(lang_rust.repo_answers(self.tmp / "repo", ["src/lib.rs"]), [])
+        self.assertEqual(self.pinning(["src/lib.rs"]), [])
+        self.assertFalse([a for a in lang_rust.repo_answers(self.tmp / "repo", ["src/lib.rs"]) if "Cargo" in a[0]])
 
     def test_pinning_is_read_from_the_manifest_and_not_asked_of_the_model(self):
         files = {"Cargo.toml": '[package]\nname = "a"\n\n[dependencies]\nserde = "1"\n', "src/lib.rs": STORE_RS}
@@ -1377,6 +1391,451 @@ class CargoTest(Tmp):
         self.assertFalse([call for call in read_jsonl(work / "plan" / "calls.jsonl") if "DEP-05" in call["qids"]])
         entry = json.loads((work / "tallies" / "tallies.json").read_text())["languages"]["rust"]["DEP-05"]
         self.assertEqual((entry["standing"], entry["winner"]), ("consensus", "range"))
+
+
+IDIOMS_RS = """//! Orders: loading and saving.
+use std::fmt::{self, Debug, Display};
+use std::io::Read;
+use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::str::FromStr;
+use std::sync::atomic::AtomicUsize;
+use std::sync::OnceLock;
+
+use crate::model::Order;
+use super::wire;
+use self::Kind::*;
+pub use crate::model::Row;
+
+mod log;
+
+// ---------- state ----------
+
+static LOADED: AtomicUsize = AtomicUsize::new(0);
+static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+
+/// What went wrong.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("missing")]
+    Missing,
+}
+
+#[derive(Debug)]
+pub struct ParseError;
+
+impl std::error::Error for ParseError {}
+
+impl Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("parse error")
+    }
+}
+
+pub enum Kind {
+    Fast,
+    Slow,
+}
+
+pub struct Own<T> {
+    pub is_open: bool,
+    pub cached: bool,
+    value: T,
+}
+
+impl FromStr for Kind {
+    type Err = ParseError;
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Ok(Fast)
+    }
+}
+
+impl<T> Own<T> {
+    /// Opens a store.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the order is missing.
+    ///
+    /// ```
+    /// let own = Own::open(1, true)?;
+    /// ```
+    pub fn open(count: u32, verbose: bool) -> Result<Self, LoadError> {
+        let wide = count as u64;
+        let small = u8::try_from(count).expect("count fits in a byte");
+        let name = "orders".to_string();
+        let other = String::from("rows");
+        let mark = 'x'.to_string();
+        let note = "call x.unwrap() or panic!() here";
+        log::write(&name);
+        todo!()
+    }
+
+    /// Reads one order.
+    pub fn read(&self, source: &mut dyn Read) -> std::io::Result<Order> {
+        let token = self.parser.expect("(")?;
+        // TODO(alex): stop calling unwrap()
+        let first = source.bytes().next().unwrap();
+        tracing::debug!("read one");
+        unreachable!()
+    }
+
+    pub fn cast<U>(self) -> Own<U> {
+        unimplemented!()
+    }
+
+    fn all<E>(self) -> Result<Vec<T>, E> {
+        debug_assert!(self.is_open);
+        Ok(Vec::new())
+    }
+
+    fn describe(&self) -> Result<String, Box<dyn std::error::Error>> {
+        Ok(String::new())
+    }
+
+    fn parse(&self) -> anyhow::Result<Kind> {
+        Ok(Slow)
+    }
+
+    fn wire(&self) -> Result<(), serde_json::Error> {
+        Ok(())
+    }
+
+    fn text(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl Kind {
+    pub fn fastest() -> Kind {
+        Fast
+    }
+
+    /// # Safety
+    ///
+    /// The pointer must be valid.
+    pub unsafe fn from_raw(raw: *const u8) -> Self {
+        // SAFETY: the caller promises a valid pointer.
+        let byte = unsafe { *raw };
+        let again = unsafe { *raw };
+        Slow
+    }
+
+    pub unsafe fn unchecked() -> Self {
+        Slow
+    }
+
+    fn peek(raw: *const u8) -> u8 {
+        let wide = 0;
+
+        unsafe { *raw }
+    }
+}
+
+/// A doc comment is not a reason.
+#[allow(dead_code)]
+fn unused() {}
+
+#[allow(clippy::too_many_lines)] // generated from the wire schema
+fn long() {}
+
+#[expect(unused_variables, reason = "kept for the next release")]
+fn later() {
+    std::thread::spawn(|| {});
+}
+
+extern "C" {
+    fn puts(text: *const u8) -> i32;
+}
+
+pub async fn fetch() -> Result<(), LoadError> {
+    wire::get().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[test]
+    fn test_opens() {
+        let own = Own::<u8>::open(1, true).unwrap();
+        assert!(own.is_open);
+    }
+
+    #[test]
+    fn reads_every_kind() -> Result<(), LoadError> {
+        for kind in [Fast, Slow] {
+            assert_eq!(kind as u8, 0);
+        }
+        Ok(())
+    }
+
+    #[rstest]
+    #[case(1)]
+    fn casts(#[case] count: u32) {
+        panic!("not yet");
+    }
+
+    fn helper() {}
+}
+"""
+IDIOMS_TEST_RS = """use orders::Own;
+use proptest::prelude::*;
+
+#[test]
+fn opens() {
+    let own = Own::<u8>::open(1, true).expect("opens");
+    assert!(own.is_open);
+}
+
+#[tokio::test]
+async fn test_fetches() -> anyhow::Result<()> {
+    orders::fetch().await?;
+    Ok(())
+}
+
+fn fixture() -> Own<u8> {
+    Own::open(1, false).unwrap()
+}
+"""
+CRATES = {
+    "Cargo.toml": (
+        '[workspace]\nmembers = ["core", "cli"]\n\n[workspace.package]\nedition = "2021"\n\n'
+        '[workspace.lints.rust]\nunsafe_code = "forbid"\n\n'
+        '[workspace.lints.clippy]\npedantic = { level = "warn", priority = -1 }\n'
+    ),
+    "Cargo.lock": "version = 3\n",
+    "core/Cargo.toml": (
+        '[package]\nname = "core"\nedition.workspace = true\nrust-version = "1.74"\n\n[lints]\nworkspace = true\n'
+    ),
+    "core/src/lib.rs": "#![warn(missing_docs)]\npub mod store;\n",
+    "core/src/store.rs": "pub mod disk;\n",
+    "core/src/store/disk.rs": "pub fn flush() {}\n",
+    "cli/Cargo.toml": '[package]\nname = "cli"\nedition = "2018"\n',
+    "cli/src/main.rs": "#![deny(\n    unsafe_code,\n    clippy::all\n)]\nmod net;\nfn main() {}\n",
+    "cli/src/net/mod.rs": "pub fn dial() {}\n",
+    "cli/tests/common/mod.rs": "pub fn setup() {}\n",
+    "fuzz/Cargo.toml": '[package]\nname = "fuzz"\n',
+    "fuzz/src/main.rs": "fn main() {}\n",
+}
+
+
+class RustPackTest(Tmp):
+    def options(self, text, path):
+        found = {}
+        for qid, option, line, anchor in lang_rust.measure(text, path)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def crate_answers(self, files):
+        """Write files as a repo and return {(path, question id): (option, line, anchor)} for its crates."""
+        self.write_repo(files)
+        answers = lang_rust.repo_answers(self.tmp / "repo", sorted(name for name in files if name.endswith(".rs")))
+        for path, qid, _, line, anchor in answers:
+            if line:
+                self.assertIn(anchor, files[path].splitlines()[line - 1], (path, qid))
+        return {(path, qid): (option, line, anchor) for path, qid, option, line, anchor in answers}
+
+    def test_how_failure_is_handled_is_read_from_the_code_that_is_not_a_test(self):
+        found = self.options(IDIOMS_RS, "src/orders.rs")
+        # a parser's own expect("(")? is not Option::expect, and the unwrap in the test module is not counted
+        self.assertEqual(found["RS-01"], {"expect": (71, "expect"), "unwrap": (84, "unwrap")})
+        # panic!() in a string and in a test are not calls in the code
+        self.assertEqual(found["RS-02"], {"todo_or_unimplemented": (77, "todo!"), "unreachable": (86, "unreachable!")})
+        self.assertEqual(found["ERR-08"], {"used": (94, "debug_assert!")})
+        self.assertEqual(
+            found["RS-03"],
+            {
+                "own_error_type": (69, "open"),
+                "std_error": (81, "read"),
+                "boxed_dyn_error": (98, "describe"),
+                "anyhow_or_eyre": (102, "parse"),
+                "library_error": (106, "wire"),
+                "string_or_unit": (110, "text"),
+            },
+        )
+        self.assertEqual(found["RS-04"], {"derive_macro": (25, "LoadError"), "manual_impl": (33, "ParseError")})
+        self.assertEqual(found["RS-05"], {"tracing": (85, "tracing")})  # log:: is this file's own module
+
+    def test_an_error_type_the_function_did_not_choose_is_not_counted(self):
+        imported, local = {"io": "std::io", "Error": "serde::de::Error"}, {"wire", "LoadError"}
+        kinds = {
+            "Result<Self,Self::Err>": None,  # FromStr chose it
+            "Result<T,E>": None,
+            "Result<S::Ok,S::Error>": None,
+            "fmt::Result": None,
+            "Result<Hir,Vec<Hir>>": None,  # the input handed back, not an error
+            "Result<E,Self>": None,
+            "Option<u8>": None,
+            "io::Result<()>": "std_error",
+            "Result<(),io::Error>": "std_error",
+            "Result<(),Error>": "library_error",  # the use says where Error comes from
+            "Result<(),wire::Error>": "own_error_type",
+            "Result<(),Box<LoadError>>": "own_error_type",
+            "crate::Result<()>": "own_error_type",
+            "Result<u8>": "own_error_type",  # an alias a glob brought in
+            "Result<(),&'staticstr>": "string_or_unit",
+            "Result<(),Box<dynError+Send+Sync>>": "boxed_dyn_error",
+            "eyre::Result<()>": "anyhow_or_eyre",
+        }
+        for returns, kind in kinds.items():
+            self.assertEqual(pack_rust.error_kind(returns, imported, local), kind, returns)
+
+    def test_unsafe_code_and_its_explanations(self):
+        found = self.options(IDIOMS_RS, "src/orders.rs")
+        self.assertEqual(found["RS-06"], {"unsafe_code": (123, "from_raw"), "ffi": (154, "puts")})
+        self.assertEqual(found["DOC-10"], {"marked": (125, "unsafe"), "not_explained": (137, "unsafe")})
+        self.assertEqual(found["RS-08"], {"safety_section": (123, "from_raw"), "no_safety_section": (130, "unchecked")})
+        # a documentation comment above #[allow] describes the item; a comment after it, or reason = "...", explains it
+        self.assertEqual(found["SEC-06"], {"with_reason": (125, "unsafe"), "without_reason": (137, "unsafe")})
+        text = "/// Adds.\n#[allow(dead_code)]\nfn add() {}\n"
+        self.assertEqual(self.options(text, "src/a.rs")["SEC-06"], {"without_reason": (2, "#[allow(")})
+        for reasoned in (
+            "#[allow(dead_code)] // used by the macro below\nfn add() {}\n",
+            "// used by the macro below\n#[allow(dead_code)]\nfn add() {}\n",
+            '#[expect(dead_code, reason = "used by the macro below")]\nfn add() {}\n',
+            "#![allow(\n    // the generated code trips this\n    clippy::all,\n)]\nfn add() {}\n",
+        ):
+            self.assertEqual(set(self.options(reasoned, "src/a.rs")["SEC-06"]), {"with_reason"}, reasoned)
+
+    def test_documentation_sections_and_types(self):
+        found = self.options(IDIOMS_RS, "src/orders.rs")
+        self.assertEqual(found["RS-09"], {"errors_section": (69, "open"), "no_errors_section": (81, "read")})
+        self.assertEqual(found["RS-10"], {"some": (69, "open")})
+        # Own<U> returned from a method of Own<T> is another type: Self could not have named it
+        self.assertEqual(found["RS-14"], {"self_keyword": (54, "from_str"), "type_name": (116, "fastest")})
+        self.assertEqual(found["RS-15"], {"some": (25, "LoadError")})
+        self.assertEqual(found["RS-16"], {"as_cast": (70, "u64"), "from_or_try_from": (71, "u8")})
+        # 'x'.to_string() turns a character into a String, which is another matter
+        self.assertEqual(found["RS-17"], {"to_string": (72, "to_string"), "string_from": (73, "String")})
+        self.assertEqual(found["NAM-07"], {"prefixed": (47, "is_open"), "not_prefixed": (48, "cached")})
+
+    def test_imports_globals_and_concurrency(self):
+        found = self.options(IDIOMS_RS, "src/orders.rs")
+        self.assertEqual(found["DEP-01"], {"absolute": (11, "use"), "relative": (12, "use"), "wildcard": (13, "use")})
+        # the use under #[cfg(unix)] could not have been merged, and a re-export is not an import
+        self.assertEqual(found["RS-19"], {"nested_braces": (2, "use"), "one_use_per_item": (4, "use")})
+        # an atomic can change; a OnceLock is filled in once, and &'static str is not a static
+        self.assertEqual(found["TYP-02"], {"present": (20, "LOADED")})
+        self.assertEqual(found["TYP-10"], {"threads": (150, "thread::spawn"), "async_await": (157, "fetch")})
+        self.assertEqual(found["DOC-07"], {"with_owner_or_ticket": (83, "TODO(alex): stop calling unwrap()")})
+        self.assertEqual(found["DOC-09"], {"used": (18, "// ---------- state ----------")})
+
+    def test_tests_inside_a_source_file_answer_the_questions_about_tests(self):
+        found = self.options(IDIOMS_RS, "src/orders.rs")
+        self.assertEqual(found["RS-23"], {"test_prefix": (167, "test_opens"), "no_prefix": (173, "reads_every_kind")})
+        self.assertEqual(
+            found["RS-24"], {"unwrap_or_expect": (167, "test_opens"), "returns_result": (173, "reads_every_kind")}
+        )
+        self.assertEqual(found["RS-25"], {"rstest_or_test_case": (164, "rstest")})
+        self.assertEqual(found["TST-06"], {"used": (173, "reads_every_kind")})  # a loop with an assertion in it
+
+    def test_a_test_file_answers_the_questions_about_tests_and_not_those_about_production_code(self):
+        found = self.options(IDIOMS_TEST_RS, "tests/orders.rs")
+        self.assertEqual(found["RS-23"], {"no_prefix": (5, "opens"), "test_prefix": (11, "test_fetches")})
+        self.assertEqual(found["RS-24"], {"unwrap_or_expect": (5, "opens"), "returns_result": (11, "test_fetches")})
+        self.assertEqual(found["RS-25"], {"proptest_or_quickcheck": (2, "proptest")})
+        self.assertEqual(found["RS-18"], {"tokio": (10, "tokio")})
+        self.assertEqual(found["TST-06"], {"not_used": (0, "")})
+        self.assertFalse({"RS-01", "RS-02", "RS-03", "RS-06", "ERR-08", "TYP-02", "TYP-10", "DEP-01"} & set(found))
+        plain = self.options("#[test]\nfn adds() {\n    assert_eq!(1 + 1, 2);\n}\n", "tests/add.rs")
+        self.assertEqual(plain["RS-25"], {"built_in_only": (0, "")})
+
+    def test_a_file_with_code_and_none_of_it_says_so(self):
+        found = self.options("pub fn add(left: u32, right: u32) -> u32 {\n    left + right\n}\n", "src/add.rs")
+        absent = {"RS-01": "neither", "RS-02": "none", "RS-06": "neither", "ERR-08": "not_used", "TYP-02": "absent"}
+        absent.update({"SEC-06": "no_suppressions", "DOC-07": "none_present", "DOC-09": "not_used"})
+        for qid, option in absent.items():
+            self.assertEqual(found[qid], {option: (0, "")}, qid)
+        self.assertFalse({"RS-03", "RS-05", "RS-16", "RS-17", "RS-19", "RS-23", "TST-06", "TYP-10"} & set(found))
+        # a file that only declares things has no code that could have panicked
+        declared = self.options("pub mod store;\npub struct Order;\n", "src/lib.rs")
+        self.assertFalse({"RS-01", "RS-02", "RS-06", "ERR-08", "TYP-02"} & set(declared))
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        for text, path in ((IDIOMS_RS, "src/orders.rs"), (IDIOMS_TEST_RS, "tests/orders.rs")):
+            lines = text.splitlines()
+            for qid, option, line, anchor in lang_rust.measure(text, path)["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_a_crate_sets_its_lints_in_its_root_file_or_in_its_manifest(self):
+        found = self.crate_answers(CRATES)
+        # core takes the workspace's [lints] table and adds one of its own in lib.rs
+        self.assertEqual(found[("Cargo.toml", "RS-07")], ("forbid", 8, "unsafe_code"))
+        self.assertEqual(found[("core/src/lib.rs", "RS-11")], ("warn", 1, "missing_docs"))
+        self.assertEqual(found[("Cargo.toml", "RS-12")], ("pedantic", 11, "pedantic"))
+        # cli sets its own in an attribute that runs over several lines
+        self.assertEqual(found[("cli/src/main.rs", "RS-07")], ("deny", 2, "unsafe_code"))
+        self.assertEqual(found[("cli/src/main.rs", "RS-11")], ("not_set", 0, ""))
+        self.assertEqual(found[("cli/src/main.rs", "RS-12")], ("all", 3, "clippy::all"))
+
+    def test_layout_lock_file_edition_and_minimum_rust_are_read_per_package(self):
+        found = self.crate_answers(CRATES)
+        layout = {path: answer[0] for (path, qid), answer in found.items() if qid == "RS-13"}
+        # tests/common/mod.rs has to be a mod.rs: cargo would build tests/common.rs as a test of its own
+        self.assertEqual(layout, {"core/src/store.rs": "named_file", "cli/src/net/mod.rs": "mod_rs"})
+        self.assertEqual(found[("Cargo.toml", "RS-20")], ("committed", 0, ""))  # asked where cargo writes the lock
+        self.assertEqual(found[("core/Cargo.toml", "RS-21")], ("edition_2021", 3, "edition"))  # from the workspace
+        self.assertEqual(found[("cli/Cargo.toml", "RS-21")], ("edition_2018", 3, "edition"))
+        self.assertEqual(found[("core/Cargo.toml", "RS-22")], ("declared", 4, "rust-version"))
+        self.assertEqual(found[("cli/Cargo.toml", "RS-22")], ("not_declared", 0, ""))
+        # the fuzz crate serves the packages beside it and answers nothing
+        self.assertFalse([key for key in found if key[0].startswith("fuzz/")])
+        self.assertEqual({key[0] for key in found if key[1] == "RS-20"}, {"Cargo.toml"})
+        old = self.crate_answers({"Cargo.toml": '[package]\nname = "old"\n', "src/lib.rs": "pub fn run() {}\n"})
+        self.assertEqual(old[("Cargo.toml", "RS-21")], ("edition_2015", 0, ""))  # what cargo assumes when none is given
+
+    def test_a_lock_file_that_git_ignores_is_not_committed(self):
+        files = {"Cargo.toml": '[package]\nname = "a"\n', "Cargo.lock": "version = 3\n", ".gitignore": "Cargo.lock\n"}
+        self.write_repo({**files, "src/lib.rs": "pub fn run() {}\n"})
+        repo = self.tmp / "repo"
+
+        def git(*args):
+            identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run(["git", "-C", str(repo), *identity, *args], check=True, capture_output=True)
+
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-q", "-m", "first")
+        self.assertEqual(cargo.lock_files(repo), set())
+        answers = {qid: option for _, qid, option, _, _ in lang_rust.repo_answers(repo, ["src/lib.rs"])}
+        self.assertEqual(answers["RS-20"], "not_committed")
+        git("add", "-f", "Cargo.lock")
+        self.assertEqual(cargo.lock_files(repo), {"Cargo.lock"})
+
+    def test_the_pack_is_answered_by_script_and_becomes_rules(self):
+        files = {
+            "Cargo.toml": '[package]\nname = "orders"\nedition = "2021"\n\n[dependencies]\nserde = "1"\n',
+            "src/lib.rs": "#![forbid(unsafe_code)]\npub mod orders;\n",
+            "src/orders.rs": IDIOMS_RS,
+            "tests/orders.rs": IDIOMS_TEST_RS,
+            "tools/report.py": "def report(rows):\n    return len(rows)\n",
+        }
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        calls = read_jsonl(work / "plan" / "calls.jsonl")
+        units = {unit["unit_id"]: unit for unit in read_jsonl(work / "plan" / "units.jsonl")}
+        asked = {lang: set() for lang in ("rust", "python")}
+        for call in calls:
+            for unit_id in call["units"]:
+                if units[unit_id]["lang"] in asked:
+                    asked[units[unit_id]["lang"]] |= set(call["qids"])
+        self.assertFalse(asked["rust"] & pack_rust.MEASURED)  # no model call for what the script answers
+        self.assertFalse({qid for qid in asked["python"] if qid.startswith("RS-")})
+        # the questions the pack took over for Rust are still asked of the model about Python
+        self.assertTrue({"DOC-10", "ERR-08", "TYP-02", "DEP-01"} <= asked["python"])
+        tallies = json.loads((work / "tallies" / "tallies.json").read_text())["languages"]["rust"]
+        self.assertEqual((tallies["RS-07"]["standing"], tallies["RS-07"]["winner"]), ("consensus", "forbid"))
+        self.assertEqual(tallies["RS-21"]["winner"], "edition_2021")
+        self.assertEqual(tallies["RS-23"]["standing"], "split")
+        standard = (work / "out" / "CODING_STANDARD.md").read_text()
+        for heading in ("#### RS-07", "#### RS-21", "#### RS-05", "#### RS-18"):
+            self.assertIn(heading, standard)
+        self.assertIn("**RS-01** (rust)", standard)  # a split is listed as an open question, not as a rule
 
 
 class CommentsTest(unittest.TestCase):

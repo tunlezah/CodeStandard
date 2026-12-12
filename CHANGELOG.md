@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- Added a Rust question pack, RS-01 to RS-25, answered by script over every Rust file: `unwrap` and `expect`
+  outside tests, the macros that panic, the error type fallible functions return (the crate's own, a
+  library's, `anyhow` or `eyre`, a boxed `dyn Error`, the standard library's, or a string), whether error types
+  derive or implement `Error`, the logging crate, unsafe code and foreign functions, `# Safety`, `# Errors` and
+  example sections in the documentation of public functions, `Self` against the type's name, `Debug` on public
+  types, `as` against `from` and `try_from`, how a literal becomes a `String`, the async runtime, grouped
+  against separate `use` declarations, test names, tests that return a `Result`, and test libraries. Per crate
+  or package it reads the `unsafe_code`, `missing_docs` and clippy lints from the root file's attributes or the
+  manifest's `[lints]` table, `mod.rs` against a named file, whether `Cargo.lock` is kept (tracked by git, where
+  the repo is a git checkout), the edition and `rust-version`.
+- For Rust, scripts also answer ten questions from the core bank: boolean name prefixes (NAM-07), TODO markers
+  (DOC-07), banner comments (DOC-09), whether an `unsafe` block is explained and marked `SAFETY` (DOC-10),
+  whether `#[allow]`, `#[expect]` and `unsafe` carry a reason (SEC-06), assertions outside tests (ERR-08),
+  mutable statics (TYP-02), async or threads (TYP-10), `crate::`, `super::` or glob imports (DEP-01) and
+  parametrised tests (TST-06). DOC-10, ERR-08, TYP-02, TYP-10 and DEP-01 are now `source=script` in the bank;
+  languages without a measurer for them are asked as before. On the test corpus of 13 repos the plan drops
+  from 757 model calls to 723.
+- The Rust reader records, for each function, the lines of its documentation comment; for each `unsafe`
+  block, whether a `SAFETY` comment, another comment or nothing explains it; whether an `impl` is `unsafe`; and
+  the line of each crate attribute.
 - For Rust, dependency pinning (DEP-05) is read from `Cargo.toml`: every dependency table, including target
   and workspace tables. A bare `"1.2"` counts as a range, as cargo reads it; `=1.2.3`, or a git revision or
   tag, as exact; `*`, or a git branch, as unpinned. A crate given by path, or one that takes its version from

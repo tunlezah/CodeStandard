@@ -9,15 +9,15 @@ import re
 import tomllib
 from collections import defaultdict
 
-from . import cargo
+from . import cargo, pack_rust
 from .inventory import file_role
-from .lang_common import chunk_at, coverage, tally
+from .lang_common import chunk_at, coverage, in_spans, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
 from .util import est_tokens, name_case, safe_read_text
 
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"}
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"} | pack_rust.MEASURED
 # questions Rust itself settles: they are not asked, and no practice is reported for them
 DECIDED = {
     "TYP-01": "Rust is statically typed: every parameter and return value has a declared type.",
@@ -182,19 +182,22 @@ def use_paths(toks, prefix=""):
 def scan(text):
     """Read one Rust file. Returns a dict:
 
-      functions      [{name, line, end, vis, scope, params, typed_params, doc, test, body, in_macro, returns,
-                     qualifiers, attributes}]
+      functions      [{name, line, end, vis, scope, params, typed_params, doc, doc_span, test, body, in_macro,
+                     returns, qualifiers, attributes}]
                      scope is 'impl T', 'trait T', 'mod m', 'fn f' or ''; body is (start, end) offsets or None;
-                     typed_params are [(name, type, line)] for the parameters that bind one name
+                     typed_params are [(name, type, line)] for the parameters that bind one name; doc_span is
+                     the (first line, last line) of the documentation comments, or None
       types          [{name, kind, line, vis, doc, fields, variants, derives, attributes, test}]; kind is
                      struct, enum, union, trait or type; fields are [(name, type, line)]
       values         [{name, kind, line, vis, doc, test, mutable}]; kind is const or static
       mods           [{name, line, end, inline, test}]
-      impls          [{target, trait, line}]
+      impls          [{target, trait, line, unsafe}]
       uses           [(path, line)]
       macros         [(name, line)]
-      crate_attrs    the text of each #![...] at the top of the file
-      unsafe_blocks  [(line, says why)]
+      crate_attrs    the text of each #![...] at the top of the file; crate_attr_lines are their lines
+      unsafe_blocks  [(line, how it is explained)]: 'marked' by a comment that says SAFETY within three
+                     lines above, 'explained' by another comment on the line or the one above, or 'bare'
+      toks           the code tokens the rest was read from, as stdx.lexing.code_tokens returns them
       test_spans     [(first line, last line)] of test modules and test functions
       starts         the first line of every item at the top level of the file
       inner_starts   the first line of every item inside an impl, a trait or a module
@@ -207,10 +210,10 @@ def scan(text):
     brackets = sum(1 for tok in toks if tok[0] in OPENERS or tok[0] in OPENERS.values())
     starts = line_starts(text)
     lines, code_only = text.splitlines(), _blank_lines(text)
-    doc_rows, safety_rows = _comment_rows(text, starts)
+    doc_rows, safety_rows, comment_rows = _comment_rows(text, starts)
     found = {key: [] for key in ("functions", "types", "values", "mods", "impls", "uses", "macros")}
     found.update(crate_attrs=[], unsafe_blocks=[], test_spans=[], starts=[], balanced=brackets == 2 * len(backward))
-    found.update(inner_starts=[], header_end=0)
+    found.update(inner_starts=[], header_end=0, crate_attr_lines=[], toks=toks)
     stack = []  # (kind, name, close index, is test)
     header = {"open": True}  # until the first item that is not a use, an external module or a crate attribute
 
@@ -247,6 +250,14 @@ def scan(text):
             if top in doc_rows:
                 return True
         return False
+
+    def doc_span(first, index):
+        """Return (first line, last line) of the documentation comments of the item whose keyword is at index."""
+        top = line(first)
+        while top > 1 and lines[top - 2].strip() and not code_only[top - 2].strip():
+            top -= 1
+        rows = [row for row in range(top, line(index) + 1) if row in doc_rows]
+        return (rows[0], rows[-1]) if rows else None
 
     def is_test_attribute(attributes):
         return any(a.split("(")[0].split("::")[-1] == "test" for a in attributes)
@@ -331,6 +342,7 @@ def scan(text):
                 "params": params,
                 "typed_params": typed_params,
                 "doc": documented(first, attributes),
+                "doc_span": doc_span(first, index),
                 "test": test,
                 "body": (toks[end][1], toks[last][2]) if has_body else None,
                 "in_macro": any(frame[0] == "macro" for frame in stack),
@@ -386,7 +398,7 @@ def scan(text):
         return end + 1
 
     def read_impl(index):
-        _, _, _, first = item_head(index)
+        _, qualifiers, _, first = item_head(index)
         at = index + 1
         if token(at) == "<":
             at = skip_angles(toks, at, forward)
@@ -412,7 +424,12 @@ def scan(text):
         trait_part = header[: split_at - at] if split_at is not None else []
         type_part = header[split_at - at + 1 :] if split_at is not None else header
         found["impls"].append(
-            {"target": _last_segment(type_part), "trait": _last_segment(trait_part, plain=True), "line": line(index)}
+            {
+                "target": _last_segment(type_part),
+                "trait": _last_segment(trait_part, plain=True),
+                "line": line(index),
+                "unsafe": "unsafe" in qualifiers,
+            }
         )
         note_start(first)
         if token(end) == "{" and end in forward:
@@ -450,6 +467,7 @@ def scan(text):
         elif word == "#" and following == "!" and token(index + 2) == "[" and index + 2 in forward:
             if top_level():
                 found["crate_attrs"].append(join(toks[index + 3 : forward[index + 2]]))
+                found["crate_attr_lines"].append(line(index))
                 if header["open"]:
                     found["header_end"] = line(forward[index + 2])
             index = forward[index + 2] + 1
@@ -521,7 +539,9 @@ def scan(text):
             index += 2
         elif word == "unsafe" and following == "{":
             row = line(index)
-            found["unsafe_blocks"].append((row, any(r in safety_rows for r in range(row - 3, row + 1))))
+            marked = any(r in safety_rows for r in range(row - 3, row + 1))
+            explained = row in comment_rows or row - 1 in comment_rows
+            found["unsafe_blocks"].append((row, "marked" if marked else "explained" if explained else "bare"))
             index += 1
         elif word == "{" and index in forward:
             stack.append(("block", "", forward[index], False))
@@ -560,26 +580,24 @@ def _blank_lines(text):
 
 
 def _comment_rows(text, starts):
-    """Return (lines covered by an outer documentation comment, lines of a comment that argues safety)."""
-    doc_rows, safety_rows = set(), set()
+    """Return three sets of line numbers: those an outer documentation comment covers, those of a
+    comment that argues safety, and those of any comment."""
+    doc_rows, safety_rows, comment_rows = set(), set(), set()
     for kind, start, end in tokens(text, "rust"):
         body = text[start:end]
         rows = range(line_of(starts, start), line_of(starts, max(start, end - 1)) + 1)
         if kind == "doc" and not body.startswith(("//!", "/*!")):
             doc_rows.update(rows)
-        if kind in ("comment", "doc") and re.search(r"(?i)\bsafety\b", body):
-            safety_rows.update(rows)
-    return doc_rows, safety_rows
+        if kind in ("comment", "doc"):
+            comment_rows.update(rows)
+            if re.search(r"(?i)\bsafety\b", body):
+                safety_rows.update(rows)
+    return doc_rows, safety_rows, comment_rows
 
 
 def name_style(name):
     """Classify a Rust name as util.name_case does, reading a raw identifier (r#type) as its bare word."""
     return name_case(name.removeprefix("r#"))
-
-
-def in_spans(line, spans):
-    """True when the line lies inside one of the (first line, last line) spans."""
-    return any(first <= line <= last for first, last in spans)
 
 
 def is_foreign(function):
@@ -758,8 +776,10 @@ def measure(text, path=""):
     tests_here = [m for m in found["mods"] if m["test"] and m["inline"]]
     if tests_here and file_role(path, "rust") != "test":
         found_answers.append(("TST-01", "in_source_file", tests_here[0]["line"], f"mod {tests_here[0]['name']}"))
+    foreign = {(f["line"], f["name"]) for f in found["functions"] if is_foreign(f)}
+    idioms = pack_rust.measure(found, code, text, starts, path, {(f["line"], f["name"]) for f in public}, foreign)
     return {
-        "answers": found_answers,
+        "answers": found_answers + idioms,
         "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
         "symbols": outline_symbols(found),
         "imports": imports(found, code, starts),
@@ -922,10 +942,17 @@ def repo_graph(root, file_imports):
 def repo_answers(root, paths):
     """Answer the questions with one answer per crate. Returns [(path, question id, option, line, anchor)].
 
-    The path is the Cargo.toml the answer was read from. A member of a workspace that takes its
-    versions from the workspace gives no answer of its own; the workspace's manifest does.
+    The path is the file the answer was read from: a Cargo.toml, a crate's root file, or the file
+    that holds a module. A member of a workspace that takes its versions from the workspace gives
+    no pinning answer of its own; the workspace's manifest does.
     """
     out = []
-    for path, (text, manifest) in sorted(cargo.manifests(root, {p.rpartition("/")[0] for p in paths}).items()):
+    manifests = cargo.manifests(root, {p.rpartition("/")[0] for p in paths})
+    for path, (text, manifest) in sorted(manifests.items()):
         out += cargo.pinning_answers(path, text, manifest)
-    return out
+    roots = {}
+    for path in pack_rust.crate_roots(paths):
+        text = safe_read_text(root, path)
+        if text is not None:
+            roots[path] = (text, scan(text))
+    return out + pack_rust.repo_answers(paths, roots, manifests, cargo.lock_files(root))

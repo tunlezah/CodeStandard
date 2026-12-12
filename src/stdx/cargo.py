@@ -3,8 +3,9 @@
 import re
 import tomllib
 
+from .inventory import git, is_git
 from .lang_common import tally
-from .util import safe_read_text
+from .util import regular_files, safe_read_text
 
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
@@ -31,6 +32,19 @@ def manifests(root, directories):
             except tomllib.TOMLDecodeError:
                 continue
     return found
+
+
+def lock_files(root):
+    """Return the paths of the Cargo.lock files a repo keeps.
+
+    In a git checkout those are the ones git tracks: a lock file that a build left behind and
+    .gitignore hides is not kept. Elsewhere they are the ones present.
+    """
+    if is_git(root):
+        listed = git(root, "ls-files", "-z", "--", "Cargo.lock", "*/Cargo.lock").split("\0")
+    else:
+        listed = regular_files(root)
+    return {path for path in listed if path.rpartition("/")[2] == "Cargo.lock"}
 
 
 def dependencies(manifest):

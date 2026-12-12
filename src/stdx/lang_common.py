@@ -13,6 +13,15 @@ OWNED = re.compile(
 )
 # a comment line that is only a rule, or a title between two rules: ==========, ---- Section ----
 BANNER = re.compile(r"([=\-*#~_+])\1{7,}\Z|[=\-*#~]{3,}\s+\w.*?\s+[=\-*#~]{3,}\Z")
+# is, has and the like as the first word of a name: isPaid, HasPrefix, can_retry, but not island
+BOOLEAN_PREFIX = re.compile(
+    r"(?i:is|has|have|can|should|was|will|did|does|allow|enable|disable|use|need|must)(?![a-z])"
+)
+
+
+def in_spans(line, spans):
+    """True when the line lies inside one of the (first line, last line) spans."""
+    return any(first <= line <= last for first, last in spans)
 
 
 def report(counter, min_share=0.9):

@@ -18,7 +18,7 @@ DOC-06,DOC,src,model,,Are comments written as full sentences?,full_sentences;fra
 DOC-07,DOC,any,script,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
 DOC-08,DOC,src,model,,Is commented-out code present?,present;absent*
 DOC-09,DOC,src,script,,Are banner comments used to split a file into sections?,used;not_used*
-DOC-10,DOC,src,model,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
+DOC-10,DOC,src,script,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
 STR-01,STR,src,model,,What is the main organising unit?,free_functions;classes
 STR-02,STR,src,model,,How deep is inheritance?,one_level;two_or_more;none*
 STR-03,STR,src,model,,How do functions get their dependencies?,passed_in;created_inside;module_globals
@@ -36,10 +36,10 @@ ERR-04,ERR,src,model,,Are custom error types defined?,defined;not_defined*
 ERR-05,ERR,src,model,,How is logging done?,logging_framework;print_statements;custom_wrapper
 ERR-06,ERR,src,model,,How are log messages formed?,structured_fields;formatted_strings;string_concatenation
 ERR-07,ERR,src,model,,Where is input validated?,at_function_entry;deep_in_logic;not_validated*
-ERR-08,ERR,src,model,,Are assertions used in non-test code?,used;not_used*
+ERR-08,ERR,src,script,,Are assertions used in non-test code?,used;not_used*
 ERR-09,ERR,src,model,,"How are resources such as files and sockets released? (scoped = with, RAII, defer, using)",scoped_construct;explicit_finally;manual_unguarded
 TYP-01,TYP,src,script,,How much of the code has type annotations?,all_signatures;public_only;sporadic;none*
-TYP-02,TYP,src,model,,Is there mutable global state?,present;absent*
+TYP-02,TYP,src,script,,Is there mutable global state?,present;absent*
 TYP-03,TYP,src,model,,"How is structured data carried? (typed record = dataclass, struct, record)",typed_records;string_keyed_maps;tuples
 TYP-04,TYP,src,model,,How is a missing value represented?,optional_type;sentinel_value;exception
 TYP-05,TYP,src,model,,Is immutability marked with const or final or readonly or frozen?,marked;not_marked*
@@ -47,8 +47,8 @@ TYP-06,TYP,src,model,,How are fixed sets of values represented?,enums;string_or_
 TYP-07,TYP,src,model,,How are collections transformed?,comprehensions_or_map_filter;explicit_loops
 TYP-08,TYP,src,model,,How are strings built?,interpolation;format_call;concatenation
 TYP-09,TYP,src,model,,How are file paths handled?,path_objects;string_operations
-TYP-10,TYP,src,model,,Which concurrency model is used?,async_await;threads;processes
-DEP-01,DEP,src,model,,Which import form is used?,absolute;relative;wildcard
+TYP-10,TYP,src,script,,Which concurrency model is used?,async_await;threads;processes
+DEP-01,DEP,src,script,,Which import form is used?,absolute;relative;wildcard
 DEP-02,DEP,src,model,,Where does configuration come from?,environment;config_file;cli_arguments;hard_coded
 DEP-03,DEP,src,model,,How is a module's public interface marked?,explicit_export_list;everything_public*
 DEP-04,DEP,src,model,,How are external commands run?,library_api;argument_list;shell_string
@@ -87,3 +87,28 @@ GO-14,TST,test,script,go,Which assertion library do tests import?,testing_only;t
 GO-15,TST,test,script,go,How are test functions named?,TestName;TestName_Case
 GO-16,DEP,repo,script,go,Are dependencies vendored into the repository?,vendored;not_vendored
 GO-17,DEP,repo,script,go,Does go.mod replace a module?,replace_used;no_replace
+RS-01,ERR,src,script,rust,Does non-test code call unwrap or expect on a Result or an Option?,unwrap;expect;neither*
+RS-02,ERR,src,script,rust,Which macros that panic does non-test code call?,panic;unreachable;todo_or_unimplemented;none*
+RS-03,ERR,src,script,rust,Which error type do fallible functions return?,own_error_type;library_error;anyhow_or_eyre;boxed_dyn_error;std_error;string_or_unit
+RS-04,ERR,repo,script,rust,How does an error type get its Error implementation?,derive_macro;manual_impl
+RS-05,ERR,src,script,rust,Which logging crate is used?,log;tracing;slog;other_library
+RS-06,SEC,src,script,rust,Does a file hold unsafe code or declare foreign functions?,unsafe_code;ffi;neither*
+RS-07,SEC,repo,script,rust,Does a crate set the unsafe_code lint?,forbid;deny;not_set*
+RS-08,DOC,src,script,rust,Does the documentation of a public unsafe function have a Safety section?,safety_section;no_safety_section
+RS-09,DOC,src,script,rust,Does the documentation of a public function that returns a Result have an Errors section?,errors_section;no_errors_section
+RS-10,DOC,src,script,rust,How many documented public functions show an example?,all_or_nearly_all;some;none*
+RS-11,DOC,repo,script,rust,Does a crate set the missing_docs lint?,deny_or_forbid;warn;not_set*
+RS-12,STR,repo,script,rust,Which clippy lint group does a crate turn on?,pedantic;all;not_set*
+RS-13,STR,repo,script,rust,Where is a module that has submodules kept?,mod_rs;named_file
+RS-14,STR,src,script,rust,"In the return type of a method, is the type written as Self or by its name?",self_keyword;type_name
+RS-15,TYP,src,script,rust,How many public types implement Debug?,all_or_nearly_all;some;none*
+RS-16,TYP,src,script,rust,How is a number converted to another numeric type?,as_cast;from_or_try_from
+RS-17,TYP,src,script,rust,How does a string literal become a String?,to_string;to_owned;string_from;into
+RS-18,TYP,any,script,rust,Which async runtime is used?,tokio;async_std;smol;other_runtime
+RS-19,DEP,src,script,rust,How are several items from one module imported?,nested_braces;one_use_per_item
+RS-20,DEP,repo,script,rust,Is Cargo.lock kept in the repository?,committed;not_committed
+RS-21,DEP,repo,script,rust,Which edition does a package declare?,edition_2015;edition_2018;edition_2021;edition_2024
+RS-22,DEP,repo,script,rust,Does a package declare its minimum Rust version?,declared;not_declared*
+RS-23,TST,test,script,rust,How are test functions named?,test_prefix;no_prefix
+RS-24,TST,test,script,rust,How does a test deal with a Result?,returns_result;unwrap_or_expect
+RS-25,TST,test,script,rust,Which libraries do tests use beyond the built-in harness?,built_in_only;proptest_or_quickcheck;rstest_or_test_case;other_library

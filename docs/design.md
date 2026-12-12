@@ -102,11 +102,24 @@ and avoid-pattern hits in them are counted separately.
 | GO-01 to GO-17: initialisms, receiver names, error wrapping and comparison, panics, context placement, named results, init, `any`, logging package, goroutine waiting, unsafe and cgo, test package, assertion library, test names, vendoring, replace directives | Go | `pack_go.py`, from the declarations, the blanked code, the imports and `go.mod` |
 | NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
 | DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
+| RS-01 to RS-25: `unwrap` and `expect`, panicking macros, the error type of fallible functions, how error types are implemented, logging crate, unsafe code and foreign functions, the `unsafe_code`, `missing_docs` and clippy lints, Safety, Errors and example sections in documentation, `mod.rs` or a named file, `Self` or the type's name, `Debug` on public types, numeric conversions, making a `String`, async runtime, grouped `use` declarations, `Cargo.lock`, edition, minimum Rust version, test names, tests that return a `Result`, test libraries | Rust | `pack_rust.py`, from the items and tokens `lang_rust.py` reads, the blanked code, the crate's root file and `Cargo.toml`. Code inside `#[cfg(test)]` and under `tests/` answers only the questions about tests. |
+| NAM-07 boolean prefixes, DOC-10 explained `unsafe` blocks, SEC-06 `#[allow]`, `#[expect]` and `unsafe` with a reason, ERR-08 assertions outside tests, TYP-02 mutable statics, TYP-10 async or threads, DEP-01 `crate::`, `super::` or glob imports, TST-06 parametrised tests | Rust | `pack_rust.py`: the types of parameters, fields and `let` bindings; the comment at an `unsafe` block or an attribute; `static mut` and statics that hold a `Mutex`, an atomic or a `RefCell`; `rstest` and `test_case` attributes, or a loop with an assertion in a test |
+| DOC-07 TODO markers, DOC-09 banner comments | Rust | `lang_common.py`, from the comments the lexer finds |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Import graph between module files | Rust | `use` paths and paths spelled out in the code (`crate::`, `super::`, `self::`), followed to the longest module that has a file; the library crates of a workspace are named from their `Cargo.toml`. A `#[path]` attribute is not followed. |
 | Large files cut at declarations, header repeated | Python, Go, Rust | `ast`; `lang_go.py`; `lang_rust.py`, which also cuts an `impl`, trait or module too large for one chunk at the items inside it. Other languages are cut by line count. |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.
+
+The Rust pack counts only what the code chose. A method of a trait implementation is left out of the
+error-type question, because `FromStr` or `Read` wrote its signature; so is an error type that is a type
+parameter or an associated type. `x.expect("(")?` is a parser's own method, not `Option::expect`. A
+`OnceLock` or `Lazy` static is filled in once and is not mutable state. A `use` under `#[cfg]` could not
+have been merged with its neighbours, and a path into another crate is neither absolute nor relative.
+The crate-level questions are answered once for each crate or package: lints from the `#![...]`
+attributes of `lib.rs` (or `main.rs` when there is no library) and from the `[lints]` table of its
+manifest, a workspace's table included; the lock file where cargo writes it, which in a git checkout
+counts only when git tracks it. Crates under `tests/`, `examples/`, `benches/` and `fuzz/` are left out.
 
 Rust keeps unit tests inside the source file, in a `#[cfg(test)]` module. The plan cuts such a module
 out as units of its own with the role `test`: the questions about tests are asked of it, and the

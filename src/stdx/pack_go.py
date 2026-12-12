@@ -7,7 +7,7 @@ answers the questions that have one answer for a whole module.
 
 import re
 
-from .lang_common import banner_answers, marker_answers, suppression_answers, tally
+from .lang_common import BOOLEAN_PREFIX, banner_answers, marker_answers, suppression_answers, tally
 from .lexing import comments, line_of
 from .util import safe_read_text
 
@@ -21,10 +21,6 @@ INITIALISMS = {
     "JSON", "JWT", "QPS", "RAM", "RPC", "SMTP", "SQL", "SSH", "SSL", "TCP", "TLS", "TTL", "UDP", "UI", "UID",
     "URI", "URL", "UTF", "UUID", "VM", "XML", "XSRF", "XSS",
 }
-# is, has and the like as the first word of a name: isPaid, HasPrefix, can_retry, but not island
-BOOLEAN_PREFIX = re.compile(
-    r"(?i:is|has|have|can|should|was|will|did|does|allow|enable|disable|use|need|must)(?![a-z])"
-)
 LOGGERS = (
     ("log/slog", "slog"),
     ("log", "standard_log"),
