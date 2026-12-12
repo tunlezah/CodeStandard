@@ -1,8 +1,13 @@
 """Standing arithmetic: every number in the standard comes from these functions."""
 
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
+from stdx.cli import main
 from stdx.tally import file_view, stability, summarise, team_standing
+from stdx.util import read_json
 
 TH = {"repo_follows": 0.70, "consensus_repos": 0.80, "majority_repos": 0.50}
 
@@ -62,6 +67,49 @@ class FileViewTest(unittest.TestCase):
         view = file_view(answers, absent=["absent"])
         self.assertEqual(list(view["a"]["f.py"]), ["present"])
         self.assertNotIn("g.py", view["a"])
+
+    def test_a_scripts_not_there_is_a_fact_about_the_file_and_votes(self):
+        answers = [
+            {"repo": "a", "path": "f.py", "option": "absent", "line": 0, "source": "script"},
+            {"repo": "a", "path": "g.py", "option": "absent", "line": 0, "source": "model"},
+            {"repo": "a", "path": "h.py", "option": "present", "line": 3, "source": "script"},
+        ]
+        view = file_view(answers, absent=["absent"])
+        self.assertEqual(sorted(view["a"]), ["f.py", "h.py"])
+        self.assertEqual(list(view["a"]["f.py"]), ["absent"])
+
+
+class ScriptEvidenceTest(unittest.TestCase):
+    """What a script counts over every file is not second-guessed like what a model read in a sample."""
+
+    def run_repo(self, files):
+        tmp = Path(tempfile.mkdtemp(prefix="stdx-tally-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        for name, text in files.items():
+            target = tmp / "repo" / "src" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        config = tmp / "stdx.toml"
+        config.write_text(
+            'min_files_per_language = 1\nrecency_months = 0\n[[repos]]\nname = "a"\npath = "repo"\n'
+            '[thresholds]\nmin_evidence_units = 3\n[model]\nmode = "mock"\n'
+        )
+        self.assertEqual(main(["--config", str(config), "run-all", "--no-checkpoints"]), 0)
+        return read_json(tmp / "stdx-work" / "tallies" / "tallies.json")["languages"]["python"]
+
+    def test_code_with_none_of_a_thing_is_reported_as_having_none(self):
+        files = {f"m{i}.py": f"def load_item_{i}(key):\n    return key\n" for i in range(5)}
+        annotations = self.run_repo(files)["TYP-01"]
+        self.assertEqual((annotations["standing"], annotations["winner"]), ("consensus", "none"))
+        self.assertEqual(annotations["files_following"], 5)
+
+    def test_a_script_answer_in_few_files_is_still_evidence(self):
+        # only names of more than one word show a file-naming style: three files in twenty here
+        files = {f"m{i}.py": "x = 1\n" for i in range(17)}
+        files.update({f"load_data_{i}.py": "x = 1\n" for i in range(3)})
+        naming = self.run_repo(files)["NAM-05"]
+        self.assertEqual(naming["evidence_share"], 0.15)
+        self.assertEqual((naming["standing"], naming["winner"]), ("consensus", "snake_case"))
 
 
 if __name__ == "__main__":

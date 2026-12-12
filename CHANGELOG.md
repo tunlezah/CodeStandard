@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A script's "not there" now votes. A script reads whole files, so the absence it reports is a fact; a
+  model's "not there" still never votes. Python code with no type annotations is reported as having none
+  (it was "not enough evidence"), and doc comment coverage no longer leaves out the files that have none,
+  which had inflated every repo's share.
+- `min_evidence_share` applies to model-read questions only. A script answer found in few files means few
+  files have the thing, not that the evidence is thin.
 - The repo outline carries an import graph for Go: which of the repo's own packages import which, resolved
   through the module path in `go.mod`, with the most imported packages. `metrics/<repo>.json` holds one graph
   per language under `import_graphs`; `import_graph` is still the Python one.

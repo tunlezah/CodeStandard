@@ -25,8 +25,10 @@ def load_answers(ctx):
 def file_view(answers, absent):
     """{repo: {path: {option: answer}}} for one question.
 
-    A 'not there' option never votes for a practice. One chunk lacking a thing does not outweigh
-    another chunk of the same file showing it, and absence alone is not a positive practice.
+    A 'not there' option from the model never votes for a practice: one chunk lacking a thing does
+    not outweigh another chunk of the same file showing it, and a model that sees nothing may not
+    have been shown the place. A script reads the whole file, so its 'not there' is a fact about
+    that file and votes like any other answer.
     """
     view = defaultdict(dict)
     for a in answers:
@@ -34,8 +36,11 @@ def file_view(answers, absent):
     for files in view.values():
         for path, options in list(files.items()):
             positive = {o: answer for o, answer in options.items() if o not in absent}
+            verified = {o: answer for o, answer in options.items() if answer.get("source") == "script"}
             if positive:
                 files[path] = positive
+            elif verified:
+                files[path] = verified
             else:
                 del files[path]
     return view
@@ -279,7 +284,10 @@ def run_tally(ctx):
                     ):
                         asked_files.add((inv["repo"], file["path"]))
         evidence_share = pooled["files"] / len(asked_files) if asked_files else 0.0
-        insufficient_share = bool(asked_files) and evidence_share < th["min_evidence_share"]
+        # the share guards against a model that answers only where it guesses; a script answers
+        # wherever the thing is, so few files with evidence means few files have the thing
+        from_model = "model" in response_sources[(lang, qid)]
+        insufficient_share = bool(asked_files) and from_model and evidence_share < th["min_evidence_share"]
         if insufficient_share:
             standing, winner = "insufficient", None
         entry = {

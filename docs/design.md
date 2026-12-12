@@ -60,7 +60,12 @@ Assigned per question and language in `tally.py`. One repo, one vote.
   observed in only one repository.
 - **Majority**: more than half do. The rest are repo-level deviations.
 - **Split**: otherwise. It is an open decision, not a rule, until Checkpoint B settles it.
-- **Insufficient**: fewer than 10 files gave evidence.
+- **Insufficient**: fewer than 10 files gave evidence, or a model-read question drew evidence from under
+  20% of the files it was asked about. That share guards against a model that answers only where it
+  guesses. A script answers wherever the thing is, so its answers are not held to it.
+- A model's "not there" never votes: it may not have been shown the place. A script reads the whole
+  file, so its "not there" is a fact about that file and votes like any other answer. Code with no type
+  annotations at all is reported as having none, not as lacking evidence.
 - **Decided**: a split settled by a person in `checkpoints/decisions.toml`.
 
 Each rule also carries warnings when they apply: seen in only one repository; missing evidence from
