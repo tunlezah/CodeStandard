@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import lang_go, lang_rust
+from stdx import cargo, lang_go, lang_rust
 from stdx.cli import main
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
@@ -1312,6 +1312,71 @@ class RustGraphTest(Tmp):
         outline = (work / "plan" / "outline" / "a.txt").read_text()
         self.assertIn("RUST IMPORT GRAPH: 10 files, 11 internal imports, 2 import cycles", outline)
         self.assertIn("most imported: shop-store/src/codec.rs (by 4 files)", outline)
+
+
+class CargoTest(Tmp):
+    WORKSPACE = (
+        '[workspace]\nmembers = ["app"]\n\n[workspace.dependencies]\n'
+        'serde = { version = "1.0", features = ["derive"] }\ntokio = "1"\nlibc = "=0.2.155"\n'
+    )
+    MEMBER = (
+        '[package]\nname = "app"\n\n[features]\nrand = ["dep:rand"]\n\n[dependencies]\n'
+        'serde.workspace = true\ntokio = { workspace = true }\nstore = { path = "../store" }\nrand = "*"\n'
+        'fork = { git = "https://example.com/fork" }\npinned = { git = "https://example.com/p", rev = "abc123" }\n\n'
+        "[target.'cfg(unix)'.dependencies]\nnix = \"=0.29.0\"\n\n[dev-dependencies.tempfile]\nversion = \"3\"\n"
+    )
+
+    def test_how_one_dependency_is_pinned(self):
+        self.assertEqual(cargo.pinning("1.2"), "range")  # cargo reads a bare version as ^1.2
+        self.assertEqual(cargo.pinning({"version": "~1.2", "features": ["x"]}), "range")
+        self.assertEqual(cargo.pinning(">=1, <2"), "range")
+        self.assertEqual(cargo.pinning("=1.2.3"), "exact")
+        self.assertEqual(cargo.pinning({"git": "https://example.com/p", "tag": "v1"}), "exact")
+        self.assertEqual(cargo.pinning("*"), "unpinned")
+        self.assertEqual(cargo.pinning({"git": "https://example.com/p", "branch": "main"}), "unpinned")
+        # these name no version of their own
+        self.assertIsNone(cargo.pinning({"workspace": True}))
+        self.assertIsNone(cargo.pinning({"path": "../store"}))
+
+    def test_each_manifest_reports_how_its_own_dependencies_are_pinned(self):
+        files = {"Cargo.toml": self.WORKSPACE, "app/Cargo.toml": self.MEMBER, "app/src/main.rs": "fn main() {}\n"}
+        self.write_repo(files)
+        answers = lang_rust.repo_answers(self.tmp / "repo", ["app/src/main.rs"])
+        self.assertEqual(
+            sorted(answers),
+            [
+                ("Cargo.toml", "DEP-05", "exact", 7, "libc"),
+                ("Cargo.toml", "DEP-05", "range", 5, "serde"),
+                # the member's serde, tokio and store are not its own to pin; rand the feature is not rand the crate
+                ("app/Cargo.toml", "DEP-05", "exact", 13, "pinned"),
+                ("app/Cargo.toml", "DEP-05", "range", 18, "tempfile"),
+                ("app/Cargo.toml", "DEP-05", "unpinned", 11, "rand"),
+            ],
+        )
+        for path, _, _, line, anchor in answers:
+            self.assertIn(anchor, (self.tmp / "repo" / path).read_text().splitlines()[line - 1])
+
+    def test_the_dominant_way_is_reported_alone(self):
+        many = "[dependencies]\n" + "".join(f'crate{i} = "1.{i}"\n' for i in range(19)) + 'odd = "=2.0.0"\n'
+        self.write_repo({"Cargo.toml": many, "src/lib.rs": "pub fn run() {}\n"})
+        answers = lang_rust.repo_answers(self.tmp / "repo", ["src/lib.rs"])
+        self.assertEqual(answers, [("Cargo.toml", "DEP-05", "range", 2, "crate0")])
+
+    def test_a_manifest_that_is_not_toml_is_left_out(self):
+        self.write_repo({"Cargo.toml": "[dependencies\nserde = 1\n", "src/lib.rs": "pub fn run() {}\n"})
+        self.assertEqual(lang_rust.repo_answers(self.tmp / "repo", ["src/lib.rs"]), [])
+
+    def test_pinning_is_read_from_the_manifest_and_not_asked_of_the_model(self):
+        files = {"Cargo.toml": '[package]\nname = "a"\n\n[dependencies]\nserde = "1"\n', "src/lib.rs": STORE_RS}
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        pinned = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["qid"] == "DEP-05"]
+        found = [(a["path"], a["lang"], a["option"], a["line"]) for a in pinned]
+        self.assertEqual(found, [("Cargo.toml", "rust", "range", 5)])
+        self.assertFalse([call for call in read_jsonl(work / "plan" / "calls.jsonl") if "DEP-05" in call["qids"]])
+        entry = json.loads((work / "tallies" / "tallies.json").read_text())["languages"]["rust"]["DEP-05"]
+        self.assertEqual((entry["standing"], entry["winner"]), ("consensus", "range"))
 
 
 class CommentsTest(unittest.TestCase):

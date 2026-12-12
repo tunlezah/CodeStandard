@@ -95,6 +95,7 @@ and avoid-pattern hits in them are counted separately.
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage, TST-01 tests inside a source file | Rust | `lang_rust.py`: items read from the tokens of `lexing.py`, checked against `syn`. Test code, and names that a C interface decides, are not judged. |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
 | DEP-05 version pinning | Python | `requirements*.txt` at the repo root; one answer for each repo |
+| DEP-05 version pinning | Rust | `cargo.py`: every dependency table of every `Cargo.toml`, read with `tomllib`. A bare `"1.2"` is a range, as cargo reads it; only `=1.2.3` or a git revision or tag is exact. Crates given by path or inherited from the workspace are not counted. |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 | Function length | Go, Rust | `lang_go.py`, `lang_rust.py` |

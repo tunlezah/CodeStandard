@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- For Rust, dependency pinning (DEP-05) is read from `Cargo.toml`: every dependency table, including target
+  and workspace tables. A bare `"1.2"` counts as a range, as cargo reads it; `=1.2.3`, or a git revision or
+  tag, as exact; `*`, or a git branch, as unpinned. A crate given by path, or one that takes its version from
+  the workspace, is not counted. The model used to be asked this of every Rust source file.
 - Dependency pinning (DEP-05) is judged once per repo, like the other questions a manifest answers. It was
   judged per file, so a repo's one requirements file never reached the three files a repo needs to vote, and
   the question always ended as "not enough evidence". It is no longer put to the model with source files of a

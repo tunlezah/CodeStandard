@@ -9,6 +9,7 @@ import re
 import tomllib
 from collections import defaultdict
 
+from . import cargo
 from .inventory import file_role
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
@@ -16,7 +17,7 @@ from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
 from .util import est_tokens, name_case, safe_read_text
 
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"}
 # questions Rust itself settles: they are not asked, and no practice is reported for them
 DECIDED = {
     "TYP-01": "Rust is statically typed: every parameter and return value has a declared type.",
@@ -916,3 +917,15 @@ def import_graph(file_imports, crates):
 def repo_graph(root, file_imports):
     """Return (edges, cycles) for the Rust files of the repo at root. See import_graph."""
     return import_graph(file_imports, crate_names(root, sorted(file_imports)))
+
+
+def repo_answers(root, paths):
+    """Answer the questions with one answer per crate. Returns [(path, question id, option, line, anchor)].
+
+    The path is the Cargo.toml the answer was read from. A member of a workspace that takes its
+    versions from the workspace gives no answer of its own; the workspace's manifest does.
+    """
+    out = []
+    for path, (text, manifest) in sorted(cargo.manifests(root, {p.rpartition("/")[0] for p in paths}).items()):
+        out += cargo.pinning_answers(path, text, manifest)
+    return out
