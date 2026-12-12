@@ -25,7 +25,9 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** pilot, prompts
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P2] Mask comments and strings for C-like languages in the avoid search,"**Priority:** 2
+[P2] Mask comments and strings for C-like languages in the avoid search,"**Status.** Done for C, C++, Go and Rust, with `stdx.lexing`. Java, JavaScript, TypeScript and C# have no lexer yet.
+
+**Priority:** 2
 
 **Why.** Outside Python only whole-line comments are skipped, so a pattern can match inside a string or a trailing comment.
 
@@ -62,19 +64,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Done when.** The bank loads, 'stdx plan --dry-run' on the demo shows the new ids in calls, and tests pass.
 
 **Suggested labels:** question-bank, language
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P2] Write a C language pack of 10 to 15 questions,"**Priority:** 2
-
-**Why.** Same as the Python pack. For a security team the C pack should lean on memory safety habits.
-
-**Files.** src/stdx/data/questions.csv
-
-**Do.** Add rows with ids C-01 onward, lang=c. Candidates: header guard style, error return convention, goto for cleanup, const correctness, size_t use, bounded string functions, integer overflow checks, static for internal linkage.
-
-**Done when.** The bank loads and the C end-to-end test asks the new questions.
-
-**Suggested labels:** question-bank, language, security
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P3] Map linter and formatter rules to questions,"**Priority:** 3
@@ -237,7 +226,9 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** product, ci
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P4] Import graph for languages other than Python,"**Priority:** 4
+[P4] Import graph for languages other than Python,"**Status.** Partly done: Go packages, resolved through `go.mod`; Rust module files; C and C++ modules, a source file with its headers, from `#include`. Open: Java, JavaScript and TypeScript.
+
+**Priority:** 4
 
 **Why.** Cycle detection and fan-in exist only for Python.
 
