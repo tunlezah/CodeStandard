@@ -4,6 +4,8 @@ import keyword
 import re
 from collections import Counter
 
+from . import lang_cfamily, lang_go, lang_rust
+
 NOTE_KINDS = {"practice", "avoid", "declared", "odd"}
 JUDGEMENT = re.compile(
     r"\b(good|bad|clean|messy|nice|ugly|poor|great|well[- ]written|excellent|terrible|sloppy|elegant)\b", re.I
@@ -47,13 +49,10 @@ STOP = set(keyword.kwlist) | {
 }
 BULLET = "-*\u2022 \t"
 MIN_ANCHOR = 3
-# words that appear on most lines of some language, so finding one proves nothing about the line
-KEYWORDS = set(keyword.kwlist) | {
-    "auto", "bool", "case", "catch", "char", "const", "default", "delete", "double", "enum", "extends", "extern",
-    "false", "float", "func", "function", "goto", "impl", "implements", "inline", "int", "interface", "let", "long",
-    "namespace", "new", "nil", "null", "package", "private", "protected", "pub", "public", "self", "short", "signed",
-    "sizeof", "static", "struct", "switch", "template", "this", "throw", "throws", "true", "typedef", "union",
-    "unsigned", "use", "var", "virtual", "void",
+# words that appear on most lines of some language, so finding one proves nothing about the line: the keywords
+# of every language stdx reads, Go's nil, and the keywords of Java and JavaScript that those lack
+KEYWORDS = set(keyword.kwlist) | lang_cfamily.KEYWORDS["cpp"] | lang_go.KEYWORDS | lang_rust.KEYWORDS | {
+    "extends", "function", "implements", "nil", "null", "throws",
 }
 
 

@@ -48,6 +48,11 @@ CLOSERS = {")", "]", "}", '"'}
 TYPE_STARTS = {"*", "[", "...", "<-", "("}
 # keywords that begin a type, so the word is not a parameter name
 TYPE_WORDS = {"func", "map", "chan", "struct", "interface"}
+# the keywords of the Go specification
+KEYWORDS = TYPE_WORDS | {
+    "break", "case", "const", "continue", "default", "defer", "else", "fallthrough", "for", "go", "goto", "if",
+    "import", "package", "range", "return", "select", "switch", "type", "var",
+}
 # comment lines that are instructions to a tool, not documentation
 DIRECTIVE = re.compile(r"//(?:line |extern |export |[a-z0-9]+:[a-z0-9])")
 
