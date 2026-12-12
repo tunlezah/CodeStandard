@@ -101,6 +101,12 @@ class UtilTest(unittest.TestCase):
         self.assertEqual(file_role("src/latest.py", "python"), "src")
         self.assertEqual(file_role("CONTRIBUTING.md", "doc"), "doc")
 
+    def test_rust_test_files_beside_their_module_are_tests(self):
+        self.assertEqual(file_role("src/store/tests.rs", "rust"), "test")
+        self.assertEqual(file_role("src/store/codec_tests.rs", "rust"), "test")
+        self.assertEqual(file_role("src/latest.rs", "rust"), "src")
+        self.assertEqual(file_role("src/contests.rs", "rust"), "src")
+
     def test_file_name_answer(self):
         self.assertEqual(file_name_answer("src/load_config.py"), "snake_case")
         self.assertEqual(file_name_answer("src/load-config.js"), "kebab-case")

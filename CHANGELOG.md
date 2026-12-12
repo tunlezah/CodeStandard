@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A Rust file named `tests.rs` or ending in `_tests.rs` is a test file. Kept beside the module it tests, it
+  was read as source code.
 - A Rust test module written inside a source file (`#[cfg(test)] mod tests`) becomes units of its own with the
   role `test`. The questions about tests are asked of it, and the questions about source code are asked of the
   rest of the file without it; before, the test code was read as source code and the test questions were never
