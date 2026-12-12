@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The C++ lexer reads two kinds of literal as clang does. A raw string whose tag holds a quote,
+  `R"""( ... )"""`, was read as an empty string and then code, so a bracket in its text went unpaired
+  and the reader left the file unread: matplotlib's `ft2font_wrapper.cpp` is one. A literal with a suffix, `"x"_a`, `"text"sv` or
+  `'c'_ch`, now keeps its suffix, which was read as a word of code; a word that is not a suffix, as in
+  `"%"PRIu64`, is still a token of its own, and C literals take no suffix.
 - A model answer whose anchor is only a keyword of Go, Rust or C++, such as `defer`, `range`, `mut`,
   `match`, `unsafe`, `constexpr`, `typename` or `noexcept`, is now refused as one that is only a Python or
   C keyword already was: the word is on too many lines to show which one the answer means. The parser takes
