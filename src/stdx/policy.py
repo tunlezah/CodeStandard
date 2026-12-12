@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from .inventory import classify_files, file_role
+from .inventory import classify_files
 from .languages import decided
 from .measure import is_script_measured, script_answers
 from .util import any_glob, md_text, read_json, regular_files, safe_read_text, write_json, write_text
@@ -339,23 +339,21 @@ def _check_measured(rule, answers, area_globs, questions):
 def conform(data, repo, area_globs=None, questions=(), exclude_globs=()):
     """Return advisory notes and blocking findings for approved, applicable policy rules.
 
-    The Python checks read every .py file. A measured check reads the script answers stage 2 would
-    write for the repo's code files, leaving out the files exclude_globs name and generated,
-    minified or binary ones; questions is the question bank it is checked against.
+    Every check reads the code files inventory would put in scope: not those exclude_globs name, and
+    not generated, minified, binary or large ones. The Python checks read the Python files; a measured
+    check reads the script answers stage 2 would write, and questions is the bank it is checked against.
     """
     repo = Path(repo).resolve()
     area_globs = area_globs or {}
     if not repo.is_dir():
         raise SystemExit(f"repo path not found: {repo}")
     approved = [rule for rule in data["rules"] if rule["decision"] in {"accept", "revise"}]
-    listed = regular_files(repo)
-    python = [
-        {"path": path, "lang": "python", "role": file_role(path, "python")} for path in listed if path.endswith(".py")
-    ]
     code = []
-    if any(rule["enforcement"].get("check") not in PYTHON_CHECKS for rule in approved):
-        entries, _, _ = classify_files({"areas": area_globs, "exclude_globs": list(exclude_globs)}, repo, listed)
+    if approved:
+        settings = {"areas": area_globs, "exclude_globs": list(exclude_globs)}
+        entries, _, _ = classify_files(settings, repo, regular_files(repo))
         code = [f for f in entries if f["status"] == "in" and f["lang"] != "doc"]
+    python = [f for f in code if f["lang"] == "python"]
     answers = None
     advisories, findings = [], []
     for rule in approved:

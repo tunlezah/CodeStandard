@@ -222,7 +222,7 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** product, governance
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P4] CI job that checks a repo against the agreed standard,"**Status.** Partly done: `stdx conform` runs two Python checks named by owner-approved rules. Open: checks derived from script-measured rules, other languages, a CI example, and item 46.
+[P4] CI job that checks a repo against the agreed standard,"**Status.** Partly done: `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. Open: a CI example.
 
 **Priority:** 4
 
@@ -457,19 +457,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Done when.** Tests show that no line of a key block reaches a prompt, that the URL password is masked in prompts and snippets, and that an anchor copied from a masked line is still accepted.
 
 **Suggested labels:** security
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P3] Make conform skip the paths the standard was not built from,"**Priority:** 3
-
-**Why.** 'stdx conform' checks every .py file under the target repo. A repo with a virtual environment or vendored code gets thousands of findings from code the team did not write, and exclude_globs is ignored.
-
-**Files.** src/stdx/policy.py, src/stdx/cli.py, tests/test_pipeline.py
-
-**Do.** Pass the configured exclude_globs to conform and skip matching paths, and skip files whose first lines mark them as generated, as inventory does.
-
-**Done when.** A test repo with a .venv directory holding a camelCase function reports no finding for it.
-
-**Suggested labels:** product, ci
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P4] Write coding-agent rules an agent can follow,"**Priority:** 4

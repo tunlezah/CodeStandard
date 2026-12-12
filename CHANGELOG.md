@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `stdx conform` no longer holds code the team did not write to its rules. The Python checks, like the
+  measured ones, read only the files inventory would put in scope, so a virtual environment, vendored code,
+  a path `exclude_globs` names and a generated file give no findings.
 - `stdx conform` has a `measured` check for every language stdx reads. An owner who accepts a rule such as
   `c:NAM-01` or `cpp:CPP-03` can name the option it asks for, `"params": {"option": "snake_case"}`, and
   conform runs the measure stage's scripts over the target repo and reports, with its file and line, each
