@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from stdx import lang_go
 from stdx.cli import main
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
@@ -236,6 +237,180 @@ class AvoidSearchTest(Tmp):
         self.assertIsNone(masked_lines("ruby", "puts 1 # two"))
         self.assertEqual(masked_lines("python", "x = 1  # two"), ["x = 1       "])
         self.assertEqual(masked_lines("go", "x := 1 // two"), ["x := 1       "])
+
+
+SERVER_GO = """// Package server answers requests.
+package server
+
+import (
+	"context"
+	"fmt"
+	str "strings"
+
+	. "example.com/dsl"
+	_ "example.com/driver"
+)
+
+import "os"
+
+// MaxConns bounds the pool.
+const MaxConns = 8
+
+const (
+	stateIdle = iota
+	stateBusy
+)
+
+var (
+	errClosed,
+	errBusy error
+	debug = os.Getenv("DEBUG") != "{"
+)
+
+// Server serves.
+type Server struct {
+	Addr     string `json:"addr"`
+	conns    map[string]*conn
+	ctx, bg  context.Context
+	onClose  func(err error) bool
+	sync.Mutex
+}
+
+type (
+	// Handler handles one request.
+	Handler interface {
+		Serve(ctx context.Context, req *Request) (resp *Response, err error)
+		io.Closer
+		Close() error
+	}
+	handlerFunc func(context.Context, *Request) (*Response, error)
+	Pair[K comparable, V any] struct{ Key K; Val V }
+	grid [4][4]int
+)
+
+// New returns a server
+// listening on addr.
+func New(addr string, opts ...Option) (*Server, error) {
+	s := &Server{Addr: addr, conns: map[string]*conn{}}
+	return s, nil
+}
+
+//go:noinline
+func (s *Server) serveOne(ctx context.Context, c *conn, retries, limit int) (n int, err error) {
+	if c == nil {
+		return 0, fmt.Errorf("serve %s: %w", s.Addr, errClosed)
+	}
+	text := `}} not the end {{`
+	return len(text), nil
+}
+
+func (Server) String() string { return "server" }
+
+func Map[T, U any](xs []T, f func(T) U) []U {
+	out := make([]U, 0, len(xs))
+	return out
+}
+
+func handler() func(w Writer, r *Request) interface{ Done() } {
+	return nil
+}
+
+func asm(x uint64) uint64
+"""
+
+
+class GoScanTest(unittest.TestCase):
+    def setUp(self):
+        self.found = lang_go.scan(SERVER_GO)
+        self.functions = {f["name"]: f for f in self.found["functions"]}
+        self.types = {t["name"]: t for t in self.found["types"]}
+
+    def test_package_and_imports(self):
+        self.assertEqual(self.found["package"], "server")
+        self.assertEqual(
+            [(i["path"], i["alias"], i["line"]) for i in self.found["imports"]],
+            [
+                ("context", "", 5),
+                ("fmt", "", 6),
+                ("strings", "str", 7),
+                ("example.com/dsl", ".", 9),
+                ("example.com/driver", "_", 10),
+                ("os", "", 13),
+            ],
+        )
+
+    def test_functions_methods_and_their_lines(self):
+        lines = {name: (f["receiver"], f["line"], f["end"]) for name, f in self.functions.items()}
+        self.assertEqual(
+            lines,
+            {
+                "New": ("", 52, 55),
+                "serveOne": ("Server", 58, 64),
+                "String": ("Server", 66, 66),
+                "Map": ("", 68, 71),
+                "handler": ("", 73, 75),
+                "asm": ("", 77, 77),
+            },
+        )
+        self.assertIsNone(self.functions["asm"]["body"])
+        self.assertEqual(self.functions["serveOne"]["receiver_name"], "s")
+        self.assertEqual(self.functions["String"]["receiver_name"], "")
+        self.assertTrue(self.functions["New"]["exported"])
+        self.assertFalse(self.functions["serveOne"]["exported"])
+
+    def test_parameters_and_results_share_types_the_way_go_does(self):
+        serve = self.functions["serveOne"]
+        self.assertEqual(
+            serve["params"], [("ctx", "context.Context"), ("c", "*conn"), ("retries", "int"), ("limit", "int")]
+        )
+        self.assertEqual(serve["results"], [("n", "int"), ("err", "error")])
+        self.assertEqual(self.functions["New"]["params"], [("addr", "string"), ("opts", "...Option")])
+        self.assertEqual(self.functions["New"]["results"], [("", "*Server"), ("", "error")])
+        self.assertEqual([name for name, _ in self.functions["Map"]["params"]], ["xs", "f"])
+        self.assertEqual(len(self.functions["handler"]["results"]), 1)
+
+    def test_types_with_their_fields_and_methods(self):
+        kinds = {name: t["kind"] for name, t in self.types.items()}
+        self.assertEqual(
+            kinds,
+            {"Server": "struct", "Handler": "interface", "handlerFunc": "other", "Pair": "struct", "grid": "other"},
+        )
+        self.assertEqual(
+            [(name, kind) for name, kind, _ in self.types["Server"]["fields"]],
+            [
+                ("Addr", "string"),
+                ("conns", "map[string]*conn"),
+                ("ctx", "context.Context"),
+                ("bg", "context.Context"),
+                ("onClose", "func(err error)bool"),
+            ],
+        )
+        self.assertEqual(self.types["Handler"]["methods"], ["Serve", "Close"])
+        self.assertEqual([name for name, _, _ in self.types["Pair"]["fields"]], ["Key", "Val"])
+
+    def test_constants_and_variables_in_groups_and_alone(self):
+        values = [(v["name"], v["kind"], v["line"]) for v in self.found["values"]]
+        self.assertEqual(
+            values,
+            [
+                ("MaxConns", "const", 16),
+                ("stateIdle", "const", 19),
+                ("stateBusy", "const", 20),
+                ("errClosed", "var", 24),
+                ("errBusy", "var", 25),
+                ("debug", "var", 26),
+            ],
+        )
+
+    def test_documentation_is_the_comment_directly_above_and_not_a_directive(self):
+        docs = self.found["docs"]
+        self.assertIn("New returns a server", docs[52])
+        self.assertIn("listening on addr.", docs[52])
+        self.assertIn(16, docs)  # MaxConns
+        self.assertIn(30, docs)  # Server
+        self.assertIn(40, docs)  # Handler, inside a type group
+        self.assertNotIn(58, docs)  # only //go:noinline stands above serveOne
+        self.assertNotIn(66, docs)
 
 
 class CommentsTest(unittest.TestCase):

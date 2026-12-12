@@ -101,6 +101,37 @@ def mask(text, lang):
     return "".join(out)
 
 
+def code_tokens(text, lang, pattern):
+    """Return [(token, start, end)] for the code alone, in order.
+
+    pattern splits code into tokens. Comments are left out, and each string or character literal
+    comes back as the single token '"', with its span, so a reader of structure sees that a value
+    stands there without reading what it says.
+    """
+    out, pos = [], 0
+    for kind, start, end in tokens(text, lang) + [("end", len(text), len(text))]:
+        out += [(match.group(), match.start(), match.end()) for match in pattern.finditer(text, pos, start)]
+        if kind in ("string", "char"):
+            out.append(('"', start, end))
+        pos = end
+    return out
+
+
+def skip_group(toks, index):
+    """Return the index just past the bracket group that opens at toks[index], whatever is nested in it."""
+    depth = 0
+    while index < len(toks):
+        token = toks[index][0]
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            depth -= 1
+            if depth <= 0:
+                return index + 1
+        index += 1
+    return index
+
+
 def code_lines(text, lang):
     """Return the file's lines with comments and literals blanked, one for each of text.splitlines()."""
     return mask(text, lang).splitlines()

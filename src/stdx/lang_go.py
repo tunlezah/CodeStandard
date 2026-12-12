@@ -1,0 +1,318 @@
+"""Go support: reads a file's declarations from its tokens, with the standard library alone.
+
+Go's top level is regular: every declaration starts with package, import, const, var, type or
+func, and a body is a balanced group of braces. scan() walks that structure over the code that
+stdx.lexing leaves once comments and literals are set aside.
+"""
+
+import re
+
+from .lexing import code_tokens, comments, line_of, line_starts, skip_group
+
+CODE = re.compile(r"[^\W\d]\w*|\d[\w.]*|:=|\.\.\.|<-|\n|[^\s\w]")
+WORD = re.compile(r"[^\W\d]\w*\Z")
+# a newline ends a statement only after one of these, or after a name or a number
+CLOSERS = {")", "]", "}", '"'}
+# the tokens that can begin a type, used to tell "name Type" from a bare type
+TYPE_STARTS = {"*", "[", "...", "<-", "("}
+# keywords that begin a type, so the word is not a parameter name
+TYPE_WORDS = {"func", "map", "chan", "struct", "interface"}
+# comment lines that are instructions to a tool, not documentation
+DIRECTIVE = re.compile(r"//(?:line |extern |export |[a-z0-9]+:[a-z0-9])")
+
+
+def is_word(token):
+    """True for a name, a keyword or a number: a token made of letters, digits and underscores."""
+    return WORD.match(token) is not None or token[:1].isdigit()
+
+
+def statement_end(toks, index):
+    """Return the index of the newline or semicolon that ends the statement beginning at toks[index]."""
+    previous = None
+    while index < len(toks):
+        token = toks[index][0]
+        if token in ("(", "[", "{"):
+            index, previous = skip_group(toks, index), ")"
+            continue
+        if token in (")", "]", "}"):
+            return index  # the end of an enclosing group
+        if token == ";" or (token == "\n" and previous and (previous in CLOSERS or is_word(previous[0]))):
+            return index
+        if token != "\n":
+            previous = token
+        index += 1
+    return index
+
+
+def skip_blank(toks, index):
+    """Return the index of the first token at or after index that is not a newline or a semicolon."""
+    while index < len(toks) and toks[index][0] in ("\n", ";"):
+        index += 1
+    return index
+
+
+def split_commas(toks):
+    """Split a token list at the commas that are not inside brackets."""
+    parts, current, depth = [], [], 0
+    for tok in toks:
+        token = tok[0]
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            depth -= 1
+        if token == "," and depth == 0:
+            parts.append(current)
+            current = []
+        elif token != "\n":
+            current.append(tok)
+    if current:
+        parts.append(current)
+    return parts
+
+
+def has_name(part):
+    """True when a parameter or field reads 'name Type' and not just 'Type'."""
+    if len(part) < 2 or not is_word(part[0][0]) or part[0][0] in TYPE_WORDS:
+        return False
+    second = part[1][0]
+    if second == "[":  # 'xs []T' and 'm [4]T' go on after the bracket; a generic type 'List[T]' ends there
+        return skip_group(part, 1) < len(part)
+    return is_word(second) or second in TYPE_STARTS
+
+
+def type_text(part):
+    """Return the source text of a type from its tokens, close enough to read and to compare."""
+    out = ""
+    for token, _, _ in part:
+        out += (" " if out and is_word(out[-1]) and is_word(token[0]) else "") + token
+    return out
+
+
+def named_list(toks):
+    """Read a parameter or result list into [(name, type)]; name is '' where the list gives only types.
+
+    Go allows 'a, b int': a bare name takes the type of the next named entry.
+    """
+    parts = [part for part in split_commas(toks) if part]
+    if not any(has_name(part) for part in parts):
+        return [("", type_text(part)) for part in parts]
+    out, waiting = [], []
+    for part in parts:
+        if has_name(part):
+            kind = type_text(part[1:])
+            out += [(name, kind) for name in waiting] + [(part[0][0], kind)]
+            waiting = []
+        else:
+            waiting.append(part[0][0])
+    return out + [(name, "") for name in waiting]
+
+
+def read_receiver(toks):
+    """Return (receiver name, receiver type name) from the tokens between a method's first brackets."""
+    before = toks[: next((i for i, tok in enumerate(toks) if tok[0] == "["), len(toks))]
+    words = [tok[0] for tok in before if is_word(tok[0])]
+    if not words:
+        return "", ""
+    return (words[0] if len(words) > 1 else ""), words[-1]
+
+
+def read_fields(toks):
+    """Return [(name, type, token index)] for the named fields of a struct body; embedded types are skipped."""
+    fields, index = [], skip_blank(toks, 0)
+    while index < len(toks):
+        end = statement_end(toks, index)
+        statement = [tok for tok in toks[index:end] if tok[0] not in ("\n", '"')]
+        for name, kind in named_list(statement) if statement else []:
+            if name:
+                fields.append((name, kind, toks[index][1]))
+        index = skip_blank(toks, end + 1)
+    return fields
+
+
+def read_methods(toks):
+    """Return the method names an interface body declares."""
+    names, index = [], skip_blank(toks, 0)
+    while index < len(toks):
+        end = statement_end(toks, index)
+        if end - index >= 2 and is_word(toks[index][0]) and toks[index + 1][0] == "(":
+            names.append(toks[index][0])
+        index = skip_blank(toks, end + 1)
+    return names
+
+
+def scan(text):
+    """Read one Go file. Returns a dict:
+
+      package    the package name
+      imports    [{path, alias, line}]
+      functions  [{name, receiver, receiver_name, params, results, line, end, body, exported}]
+                 params and results are [(name, type)]; body is (start, end) offsets or None
+      types      [{name, kind, line, end, exported, fields, methods}]; kind is struct, interface or other
+      values     [{name, kind, line, exported}]; kind is const or var
+      docs       {line: text} for each declaration line that has a comment directly above it
+    """
+    toks = code_tokens(text, "go", CODE)
+    starts = line_starts(text)
+    found = {"package": "", "imports": [], "functions": [], "types": [], "values": []}
+
+    def line(index):
+        return line_of(starts, toks[min(index, len(toks) - 1)][1]) if toks else 1
+
+    def specs(index):
+        """Yield (first, last) token indexes of each spec after a keyword: one spec, or each line of a group."""
+        if index < len(toks) and toks[index][0] == "(":
+            close = skip_group(toks, index) - 1
+            index = skip_blank(toks, index + 1)
+            while index < close:
+                end = min(statement_end(toks, index), close)
+                if end > index:
+                    yield index, end
+                index = skip_blank(toks, end + 1)
+        else:
+            yield index, statement_end(toks, index)
+
+    def after(index):
+        """Return the index just past whatever the keyword at toks[index] declares."""
+        if index + 1 < len(toks) and toks[index + 1][0] == "(":
+            return skip_group(toks, index + 1)
+        return statement_end(toks, index + 1)
+
+    def read_import(first, last):
+        literal = next((tok for tok in toks[first:last] if tok[0] == '"'), None)
+        if literal:
+            alias = toks[first][0] if toks[first][0] != '"' else ""
+            found["imports"].append(
+                {"path": text[literal[1] + 1 : literal[2] - 1], "alias": alias, "line": line(first)}
+            )
+
+    def read_type(first, last):
+        name, index = toks[first][0], first + 1
+        if index < last and toks[index][0] == "[" and skip_group(toks, index) - index > 3:
+            index = skip_group(toks, index)  # type parameters; '[N]T' and '[]T' are part of the type itself
+        if index < last and toks[index][0] == "=":
+            index += 1
+        kind = toks[index][0] if index < last and toks[index][0] in ("struct", "interface") else "other"
+        body = []
+        if kind != "other" and index + 1 < len(toks) and toks[index + 1][0] == "{":
+            body = toks[index + 2 : skip_group(toks, index + 1) - 1]
+        found["types"].append(
+            {
+                "name": name,
+                "kind": kind,
+                "line": line(first),
+                "end": line(last - 1),
+                "exported": name[:1].isupper(),
+                "fields": read_fields(body) if kind == "struct" else [],
+                "methods": read_methods(body) if kind == "interface" else [],
+            }
+        )
+
+    def read_values(kind, first, last):
+        """Record the names a const or var spec declares: 'a, b' up to the type or the '='."""
+        expect_name = True
+        for index in range(first, last):
+            token = toks[index][0]
+            if token == "\n":
+                continue  # a list of names may run over several lines
+            if token == ",":
+                expect_name = True
+            elif is_word(token) and expect_name:
+                found["values"].append(
+                    {"name": token, "kind": kind, "line": line(index), "exported": token[:1].isupper()}
+                )
+                expect_name = False
+            else:
+                break
+
+    def read_function(index):
+        """Read the func declaration at toks[index] and return the index just past it."""
+        start, index = index, index + 1
+        receiver = ("", "")
+        if index < len(toks) and toks[index][0] == "(":
+            close = skip_group(toks, index)
+            receiver, index = read_receiver(toks[index + 1 : close - 1]), close
+        if index >= len(toks) or not is_word(toks[index][0]):
+            return statement_end(toks, index)
+        name, index = toks[index][0], index + 1
+        if index < len(toks) and toks[index][0] == "[":
+            index = skip_group(toks, index)
+        params = results = []
+        if index < len(toks) and toks[index][0] == "(":
+            close = skip_group(toks, index)
+            params, index = named_list(toks[index + 1 : close - 1]), close
+        result_start = index
+        while index < len(toks) and toks[index][0] not in ("{", "\n", ";"):
+            token = toks[index][0]
+            if token in ("(", "["):
+                index = skip_group(toks, index)
+            elif token in ("struct", "interface") and index + 1 < len(toks) and toks[index + 1][0] == "{":
+                index = skip_group(toks, index + 1)
+            else:
+                index += 1
+        result = toks[result_start:index]
+        if result and result[0][0] == "(":
+            results = named_list(result[1:-1])
+        elif result:
+            results = [("", type_text(result))]
+        body, last = None, max(index - 1, start)
+        if index < len(toks) and toks[index][0] == "{":
+            close = skip_group(toks, index)
+            body, last, index = (toks[index][1], toks[close - 1][2]), close - 1, close
+        found["functions"].append(
+            {
+                "name": name,
+                "receiver": receiver[1],
+                "receiver_name": receiver[0],
+                "params": params,
+                "results": results,
+                "line": line(start),
+                "end": line(last),
+                "body": body,
+                "exported": name[:1].isupper(),
+            }
+        )
+        return index
+
+    index = 0
+    while index < len(toks):
+        token = toks[index][0]
+        if token == "package" and index + 1 < len(toks):
+            found["package"], index = toks[index + 1][0], index + 2
+        elif token == "func":
+            index = read_function(index)
+        elif token in ("import", "type", "const", "var"):
+            for first, last in specs(index + 1):
+                if token == "import":
+                    read_import(first, last)
+                elif token == "type" and is_word(toks[first][0]):
+                    read_type(first, last)
+                elif token in ("const", "var"):
+                    read_values(token, first, last)
+            index = after(index)
+        else:
+            index += 1
+    found["docs"] = doc_lines(text)
+    return found
+
+
+def doc_lines(text):
+    """Return {line: comment text} for every line that has a documentation comment ending just above it.
+
+    Lines that only instruct a tool, such as //go:generate, are not documentation.
+    """
+    lines = text.splitlines()
+    owned = {}
+    for _, first, last, body in comments(text, "go"):
+        whole_lines = not lines[first - 1][: lines[first - 1].find(body[:2])].strip()
+        if whole_lines:
+            owned[last] = (first, body)
+    docs = {}
+    for last, (first, body) in owned.items():
+        group, top = [body], first
+        while top - 1 in owned:
+            top, above = owned[top - 1]
+            group.insert(0, above)
+        prose = [part for part in group if not DIRECTIVE.match(part)]
+        if prose:
+            docs[last + 1] = "\n".join(prose)
+    return docs

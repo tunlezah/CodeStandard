@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added `stdx.lang_go`, which reads a Go file's declarations: package, imports, functions and methods with
+  receivers, parameters, results and line spans, types with fields and methods, constants, variables and
+  documentation comments. `tools/validate/check_structure.py go` compares it with `go/parser`; on 1,658 files
+  of the Go source tree it agrees on all 16,552 functions and every other declaration in valid programs.
 - The avoid search reads code only in C, C++, Go and Rust, as it already did in Python: a pattern no longer
   matches inside a comment or a string. Answers about these languages record `anchor_in` too. (Backlog item 4.)
 - Added `stdx.lexing`: lexers for C, C++, Go and Rust that find every comment and literal and return the code

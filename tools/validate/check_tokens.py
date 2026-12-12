@@ -57,7 +57,7 @@ def positions(text, spans):
 def go_differences(files):
     """Yield (path, only in the Go scanner, only in stdx) for each Go file; the sets hold byte spans."""
     done = subprocess.run(
-        ["go", "run", "."], cwd=HERE / "go", input="\n".join(map(str, files)), capture_output=True, text=True
+        ["go", "run", ".", "tokens"], cwd=HERE / "go", input="\n".join(map(str, files)), capture_output=True, text=True
     )
     if done.returncode:
         raise SystemExit(f"could not run the Go helper in {HERE / 'go'}:\n{done.stderr.strip()}")
