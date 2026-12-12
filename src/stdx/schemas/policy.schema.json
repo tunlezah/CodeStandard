@@ -32,7 +32,7 @@
             "required": ["type"],
             "properties": {
               "type": {"enum": ["advisory", "check"]},
-              "check": {"enum": ["python_max_line_length", "python_function_snake_case"]},
+              "check": {"enum": ["python_max_line_length", "python_function_snake_case", "measured"]},
               "params": {"type": "object"}
             }
           }

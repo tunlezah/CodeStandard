@@ -71,6 +71,15 @@ findings; a person records `accept`, `reject`, or `revise`, owner, rationale, ap
 exceptions with reasons, strength, and evidence provenance. Only accepted or revised entries appear in generated policy guidance.
 An `advisory` entry does not block; a `check` entry names one of the built-in conformance checks.
 `python_max_line_length` takes its limit from `"params": {"limit": N}` in the same `enforcement` object.
+`measured` works in every language stdx reads: it runs the measure stage's scripts over the target repo
+and reports each script answer to the rule's question that is not the option the rule asks for. Its params
+are `"option"`, the option the rule asks for; `"accept"`, a list of other options that also pass, such as
+`not_used` for a rule that asks a `goto` to jump to a cleanup label; and `"question"`, which defaults to the
+question id after the colon of a `language:question id` rule id. The question must be one a script answers
+in each language the rule applies to, so a question the model answers stays advisory. `stdx policy-check`
+checks the question, the options and the languages against the question bank. A measured check reads only
+the target repo's code files that inventory would put in scope: not those `exclude_globs` names, and not
+generated, minified, binary or large files.
 `stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
 and `stdx conform --target-repo PATH` runs only explicit blocking checks.
 

@@ -102,4 +102,5 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 Source observations do not establish review, release, security process, operations or other policy. See
 `docs/scope-decisions.md` for owner input that remains open. Observed findings become enforceable policy
 only after an owner records a decision in the separate policy file. Only the built-in Python naming and
-line-length checks currently block conformance; other accepted rules remain advisory.
+line-length checks, and `measured` checks of rules on questions a script answers in any language, block
+conformance; other accepted rules remain advisory.
