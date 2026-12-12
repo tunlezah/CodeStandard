@@ -97,6 +97,9 @@ and avoid-pattern hits in them are counted separately.
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 | Function length | Go | `lang_go.py` |
+| GO-01 to GO-17: initialisms, receiver names, error wrapping and comparison, panics, context placement, named results, init, `any`, logging package, goroutine waiting, unsafe and cgo, test package, assertion library, test names, vendoring, replace directives | Go | `pack_go.py`, from the declarations, the blanked code, the imports and `go.mod` |
+| NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
+| DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Large files cut at declarations, header repeated | Python, Go | `ast`; `lang_go.py`. Other languages are cut by line count. |
 

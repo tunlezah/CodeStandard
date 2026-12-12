@@ -5,7 +5,7 @@ NAM-03,NAM,src,script,,Which case do type and class names use?,PascalCase;snake_
 NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;other
 NAM-05,NAM,any,script,,Which case do file names use?,snake_case;kebab-case;PascalCase;camelCase;other
 NAM-06,NAM,src,model,,How much are identifiers abbreviated?,full_words;common_abbreviations_only;heavily_abbreviated
-NAM-07,NAM,src,model,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
+NAM-07,NAM,src,script,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
 NAM-08,NAM,src,model,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
 NAM-09,NAM,src,model,,Do names carry units or types?,units_in_name;type_in_name;neither*
 NAM-10,NAM,test,model,,What pattern do test names follow?,test_thing_condition;should_sentence;describe_it;other
@@ -15,9 +15,9 @@ DOC-03,DOC,src,model,,Do doc comments describe each parameter and return value?,
 DOC-04,DOC,any,model,,What does the file header contain?,purpose;licence_only;purpose_and_licence;no_header*
 DOC-05,DOC,src,model,,What do inline comments mostly explain?,why;what;no_inline_comments*
 DOC-06,DOC,src,model,,Are comments written as full sentences?,full_sentences;fragments
-DOC-07,DOC,any,model,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
+DOC-07,DOC,any,script,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
 DOC-08,DOC,src,model,,Is commented-out code present?,present;absent*
-DOC-09,DOC,src,model,,Are banner comments used to split a file into sections?,used;not_used*
+DOC-09,DOC,src,script,,Are banner comments used to split a file into sections?,used;not_used*
 DOC-10,DOC,src,model,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
 STR-01,STR,src,model,,What is the main organising unit?,free_functions;classes
 STR-02,STR,src,model,,How deep is inheritance?,one_level;two_or_more;none*
@@ -58,15 +58,32 @@ TST-02,TST,test,model,,Is an arrange-act-assert structure visible?,visible;not_v
 TST-03,TST,test,model,,Where does test data come from?,fixtures_or_factories;inline_literals;external_files
 TST-04,TST,test,model,,How are dependencies replaced in tests?,mock_library;handwritten_fakes;real_dependencies
 TST-05,TST,test,model,,How many behaviours does one test check?,one;several
-TST-06,TST,test,model,,Are table-driven or parametrised tests used?,used;not_used*
+TST-06,TST,test,script,,Are table-driven or parametrised tests used?,used;not_used*
 SEC-01,SEC,src,model,,Where do secrets and credentials come from?,environment_or_secret_store;literal_in_code
 SEC-02,SEC,src,model,,How is untrusted input checked?,schema_or_validator;manual_checks;unchecked
 SEC-03,SEC,src,model,,"Are dangerous primitives used (eval, shell strings, unsafe deserialisation, string-built SQL, unbounded copies)?",used_with_justification;used_without_justification;not_used*
 SEC-04,SEC,src,model,,How is cryptography done?,high_level_library;low_level_primitives;hand_rolled
 SEC-05,SEC,src,model,,Are lengths and bounds checked before buffer or index operations?,checked;not_checked
-SEC-06,SEC,any,model,,"Do lint or safety suppressions (noqa, nolint, unsafe, type: ignore) carry a reason?",with_reason;without_reason;no_suppressions*
+SEC-06,SEC,any,script,,"Do lint or safety suppressions (noqa, nolint, unsafe, type: ignore) carry a reason?",with_reason;without_reason;no_suppressions*
 ARC-01,ARC,outline,model,,How is the top level of the repo organised?,by_layer;by_feature;flat
 ARC-02,ARC,outline,model,,Where do shared helpers live?,central_common_module;repeated_per_module;none*
 ARC-03,ARC,outline,model,,Where do configuration and constants live?,dedicated_module;scattered
 ARC-04,ARC,outline,model,,How are boundaries between modules expressed?,interfaces_or_protocols;concrete_types_only
 ARC-05,ARC,outline,model,,Do imports run in one direction between layers?,one_direction;circular_or_mixed
+GO-01,NAM,any,script,go,"How are initialisms such as ID, URL and HTTP written inside a name?",all_capitals;title_case
+GO-02,NAM,src,script,go,How are method receivers named?,one_or_two_letters;longer_word;self_or_this
+GO-03,ERR,src,script,go,"When an error is handed to the caller, is context added?",wrapped_with_w;formatted_without_w;returned_as_is
+GO-04,ERR,src,script,go,How is an error compared with a known error?,errors_is_or_as;direct_comparison
+GO-05,ERR,src,script,go,Does non-test code call panic?,panics;no_panic
+GO-06,STR,any,script,go,Where does a context.Context go?,first_parameter;later_parameter;stored_in_struct
+GO-07,STR,any,script,go,Do functions name their results?,named_results;unnamed_results
+GO-08,STR,src,script,go,Does a file have an init function?,init_function;no_init
+GO-09,TYP,any,script,go,How is the empty interface written?,any;interface_braces
+GO-10,ERR,src,script,go,Which logging package is imported?,slog;standard_log;zap;logrus;zerolog;klog;other_library
+GO-11,TYP,src,script,go,How does a file that starts goroutines wait for them?,errgroup;wait_group;not_waited_in_file
+GO-12,SEC,src,script,go,Does a file import unsafe or cgo?,unsafe;cgo;neither
+GO-13,TST,test,script,go,Which package do test files declare?,same_package;external_test_package
+GO-14,TST,test,script,go,Which assertion library do tests import?,testing_only;testify;go_cmp;other_library
+GO-15,TST,test,script,go,How are test functions named?,TestName;TestName_Case
+GO-16,DEP,repo,script,go,Are dependencies vendored into the repository?,vendored;not_vendored
+GO-17,DEP,repo,script,go,Does go.mod replace a module?,replace_used;no_replace

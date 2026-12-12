@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
-from .languages import decided, import_graph, measure, measured, plain_file_name
+from .languages import decided, import_graph, measure, measured, plain_file_name, repo_answers
 from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
 
 # questions answered by script for every language
@@ -201,6 +201,11 @@ def measure_repo(ctx, inv):
         pseudo = {"path": "", "lang": "python", "role": "src"}
         for name, option, line, anchor in pinning_answers(root):
             answer({**pseudo, "path": name}, "DEP-05", option, line, anchor)
+
+    for lang in sorted({f["lang"] for f in code}):
+        paths = [f["path"] for f in code if f["lang"] == lang]
+        for name, qid, option, line, anchor in repo_answers(lang, root, paths):
+            answer({"path": name, "lang": lang, "role": "src"}, qid, option, line, anchor)
 
     graphs, graph_lines = {}, []
     for lang, file_imports in sorted(read_imports.items()):

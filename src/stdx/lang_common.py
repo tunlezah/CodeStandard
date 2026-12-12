@@ -1,8 +1,18 @@
 """Helpers that every language reader shares: counting observations and turning them into answers."""
 
+import re
 from collections import Counter, defaultdict
 
 from .util import est_tokens, window_chunks
+
+MARKER = re.compile(r"\b(?:TODO|FIXME|HACK)\b|\bXXX(?=[:(\s])")
+# what makes a marker traceable: a name in brackets, a handle, an issue number, a ticket key or a link
+OWNED = re.compile(
+    r"\b(?:TODO|FIXME|HACK|XXX)\([^)\n]+\)|@\w+|#\d+|https?://"
+    r"|\b(?!(?:UTF|SHA|ISO|MD|AES|RSA|TLS|HTTP|RFC)-)[A-Z]{2,10}-\d{1,6}\b"
+)
+# a comment line that is only a rule, or a title between two rules: ==========, ---- Section ----
+BANNER = re.compile(r"([=\-*#~_+])\1{7,}\Z|[=\-*#~]{3,}\s+\w.*?\s+[=\-*#~]{3,}\Z")
 
 
 def report(counter, min_share=0.9):
@@ -78,3 +88,49 @@ def chunk_at(lines, header_end, starts, max_tokens):
         else:
             final.append((first, last))
     return final
+
+
+def comment_rows(found_comments):
+    """Yield (line number, text) for every line of every comment; found_comments is lexing.comments()."""
+    for _, first, _, body in found_comments:
+        for offset, row in enumerate(body.splitlines()):
+            yield first + offset, row
+
+
+def marker_answers(found_comments):
+    """Answer DOC-07 from a file's comments: are TODO and FIXME markers traceable to someone or something?"""
+    see, answers = tally()
+    for line, row in comment_rows(found_comments):
+        marker = MARKER.search(row)
+        if marker:
+            option = "with_owner_or_ticket" if OWNED.search(row, marker.start()) else "bare"
+            see("DOC-07", option, line, row[marker.start() :].strip()[:40])
+    return answers() or [("DOC-07", "none_present", 0, "")]
+
+
+def banner_answers(found_comments, first_code_line):
+    """Answer DOC-09 from a file's comments: do banner comments split the file into sections?
+
+    A boxed licence above the first line of code is a header, not a section break, and is not counted.
+    """
+    for line, row in comment_rows(found_comments):
+        words = row.strip().lstrip("/").strip()
+        if words.startswith("*") and not BANNER.match(words):
+            words = words.lstrip("*").strip()  # the star that leads a line of a block comment
+        if line > first_code_line and BANNER.match(words.rstrip("/").strip()):
+            return [("DOC-09", "used", line, row.strip()[:40])]
+    return [("DOC-09", "not_used", 0, "")]
+
+
+def suppression_answers(found_comments, pattern):
+    """Answer SEC-06 from a file's comments: does a lint or safety suppression say why?
+
+    pattern matches one suppression marker and names the text after it 'rest'. Two words of
+    explanation after the marker count as a reason.
+    """
+    see, answers = tally()
+    for line, row in comment_rows(found_comments):
+        for match in pattern.finditer(row):
+            reason = match.group("rest").strip(" \t/-:*")
+            see("SEC-06", "with_reason" if len(reason.split()) >= 2 else "without_reason", line, match.group()[:40])
+    return answers() or [("SEC-06", "no_suppressions", 0, "")]

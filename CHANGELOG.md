@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Added a Go question pack, GO-01 to GO-17, answered by script over every Go file: how initialisms are written
+  (`userID` or `userId`), receiver names, whether errors are wrapped with `%w`, formatted or returned as they
+  are, `errors.Is` against direct comparison, panics outside tests, where a `context.Context` goes, named
+  results, `init` functions, `any` against `interface{}`, the logging package, how goroutines are waited for,
+  `unsafe` and cgo, the test package, the assertion library, test names, vendoring and `replace` directives.
+- For Go, scripts also answer five questions from the core bank that the model used to read: boolean name
+  prefixes (NAM-07), table-driven tests (TST-06), TODO markers with an owner or ticket (DOC-07), banner
+  comments (DOC-09) and lint suppressions with a reason (SEC-06). Their `source` in the bank is now `script`;
+  languages without a measurer for them are asked as before.
+- `applies_to` may be `repo`: a question with one script-read answer for each repo or module.
 - A script's "not there" now votes. A script reads whole files, so the absence it reports is a fact; a
   model's "not there" still never votes. Python code with no type annotations is reported as having none
   (it was "not enough evidence"), and doc comment coverage no longer leaves out the files that have none,

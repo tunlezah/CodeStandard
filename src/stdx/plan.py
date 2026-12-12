@@ -169,8 +169,12 @@ def make_batches(units, call):
             yield key, current
 
 
-def questions_for(ctx, lang, group, lens, round_):
-    """Questions one call asks: right lens, right round, right unit kind, and not already script-measured."""
+def questions_for(ctx, lang, group, lens, round_, present=None):
+    """Questions one call asks: right lens, right round, right unit kind, and not already script-measured.
+
+    present names the languages the run reads. A document is asked a language pack's questions only
+    when the run reads that language: a Python team's contributor guide states no Go rules.
+    """
     out = []
     for q in ctx.questions:
         promoted = q["id"].startswith("X-")
@@ -179,7 +183,7 @@ def questions_for(ctx, lang, group, lens, round_):
         if q["applies_to"] not in GROUP_APPLIES[group]:
             continue
         if group == "doc":
-            if promoted:
+            if promoted or (q["lang"] and present is not None and q["lang"] not in present):
                 continue
         elif (q["lang"] and q["lang"] != lang) or is_script_measured(q, lang):
             continue
@@ -193,10 +197,11 @@ def make_calls(ctx, units, round_):
         *(ctx.prompt(n) for n in ("observe_system", "observe_user", "observe_closing_code", "observe_closing_doc"))
     )
     asked_of = model_fingerprint(ctx.cfg)
+    present = {unit["lang"] for unit in units}
     calls = []
     for (repo, lang, group), batch in make_batches(units, call_cfg):
         for lens in ctx.cfg["lenses"]:
-            questions = questions_for(ctx, lang, group, lens, round_)
+            questions = questions_for(ctx, lang, group, lens, round_, present)
             step = call_cfg["max_questions"]
             for i in range(0, len(questions), step):
                 asked = questions[i : i + step]

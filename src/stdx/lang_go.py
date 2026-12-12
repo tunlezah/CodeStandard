@@ -7,13 +7,14 @@ stdx.lexing leaves once comments and literals are set aside.
 
 import re
 
+from . import pack_go
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, comments, line_of, line_starts, mask, skip_group
 from .util import safe_read_text
 
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | pack_go.MEASURED
 # questions Go itself settles: they are not asked, and no practice is reported for them
 DECIDED = {
     "TYP-01": "Go is statically typed: every parameter and result has a declared type.",
@@ -147,7 +148,7 @@ def read_receiver(toks):
 
 
 def read_fields(toks):
-    """Return [(name, type, token index)] for the named fields of a struct body; embedded types are skipped."""
+    """Return [(name, type, offset)] for the named fields of a struct body; embedded types are skipped."""
     fields, index = [], skip_blank(toks, 0)
     while index < len(toks):
         end = statement_end(toks, index)
@@ -177,7 +178,8 @@ def scan(text):
       imports    [{path, alias, line}]
       functions  [{name, receiver, receiver_name, params, results, line, end, body, exported}]
                  params and results are [(name, type)]; body is (start, end) offsets or None
-      types      [{name, kind, line, end, exported, fields, methods}]; kind is struct, interface or other
+      types      [{name, kind, line, end, exported, fields, methods}]; kind is struct, interface or other;
+                 fields are [(name, type, line)]
       values     [{name, kind, line, exported}]; kind is const or var
       docs       {line: text} for each declaration line that has a comment directly above it
       starts     the line of every top-level func, type, const and var keyword
@@ -185,7 +187,8 @@ def scan(text):
     """
     toks = code_tokens(text, "go", CODE)
     starts = line_starts(text)
-    found = {"package": "", "imports": [], "functions": [], "types": [], "values": [], "starts": [], "header_end": 0}
+    found = {"package": "", "package_line": 1, "imports": [], "functions": [], "types": [], "values": []}
+    found.update(starts=[], header_end=0)
 
     def line(index):
         return line_of(starts, toks[min(index, len(toks) - 1)][1]) if toks else 1
@@ -224,7 +227,7 @@ def scan(text):
         if index < last and toks[index][0] == "=":
             index += 1
         kind = toks[index][0] if index < last and toks[index][0] in ("struct", "interface") else "other"
-        body = []
+        body, struct = [], kind == "struct"
         if kind != "other" and index + 1 < len(toks) and toks[index + 1][0] == "{":
             body = toks[index + 2 : skip_group(toks, index + 1) - 1]
         found["types"].append(
@@ -234,7 +237,7 @@ def scan(text):
                 "line": line(first),
                 "end": line(last - 1),
                 "exported": name[:1].isupper(),
-                "fields": read_fields(body) if kind == "struct" else [],
+                "fields": [(n, k, line_of(starts, offset)) for n, k, offset in read_fields(body)] if struct else [],
                 "methods": read_methods(body) if kind == "interface" else [],
             }
         )
@@ -309,7 +312,8 @@ def scan(text):
     while index < len(toks):
         token = toks[index][0]
         if token == "package" and index + 1 < len(toks):
-            found["package"], found["header_end"], index = toks[index + 1][0], line(index + 1), index + 2
+            found["package"], found["package_line"] = toks[index + 1][0], line(index + 1)
+            found["header_end"], index = line(index + 1), index + 2
         elif token == "func":
             found["starts"].append(line(index))
             index = read_function(index)
@@ -371,9 +375,12 @@ def name_style(name):
 
 def local_names(code, function, starts):
     """Yield (name, line) for the parameters, named results and local variables of one function."""
+    signature_end = function["body"][0] if function["body"] else len(code)
     for name, _ in function["params"] + function["results"]:
-        if name:
-            yield name, function["line"]
+        # a signature may run over several lines: cite the one the name is on
+        where = re.compile(rf"(?<![\w.]){re.escape(name)}\b").search(code, starts[function["line"] - 1], signature_end)
+        if name and where:
+            yield name, line_of(starts, where.start())
     if function["body"]:
         first, last = function["body"]
         for pattern in (SHORT_DECLARATION, VAR_DECLARATION):
@@ -394,6 +401,8 @@ def measure(text, path=""):
     is_test = path.endswith("_test.go")
     see, answers = tally()
     judged = [f for f in found["functions"] if not (is_test and TEST_FUNCTION.match(f["name"]))]
+    names = [(item["name"], item["line"]) for item in judged + found["types"] + found["values"]]
+    names += [(name, line) for kind in found["types"] for name, _, line in kind["fields"]]
     for function in judged:
         style = name_style(function["name"])
         if style != "neutral":
@@ -401,6 +410,7 @@ def measure(text, path=""):
             see("NAM-01", option, function["line"], function["name"])
     for function in found["functions"]:
         for name, line in local_names(code, function, starts):
+            names.append((name, line))
             style = name_style(name)
             if len(name) > 1 and style != "neutral":
                 option = {"mixed_caps": "camelCase", "snake_case": "snake_case"}.get(style, "other")
@@ -418,8 +428,9 @@ def measure(text, path=""):
                 see("NAM-04", option, value["line"], value["name"])
     public = [(f["line"], f["name"]) for f in judged if f["exported"]]
     documented = [item for item in public if item[0] in found["docs"]]
+    idioms = pack_go.measure(found, code, text, starts, path, names)
     return {
-        "answers": answers() + coverage("DOC-01", public, documented),
+        "answers": answers() + coverage("DOC-01", public, documented) + idioms,
         "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
         "symbols": outline_symbols(found),
         "imports": [entry["path"] for entry in found["imports"]],
@@ -508,3 +519,8 @@ def repo_graph(root, file_imports):
     """
     modules = module_paths(root, {path.rpartition("/")[0] for path in file_imports})
     return import_graph(file_imports, modules) if modules else None
+
+
+def repo_answers(root, paths):
+    """Answer the questions with one answer per module. Returns [(path, question id, option, line, anchor)]."""
+    return pack_go.repo_answers(root, module_paths(root, {path.rpartition("/")[0] for path in paths}))

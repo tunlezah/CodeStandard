@@ -105,9 +105,13 @@ Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTE
 
 Columns: `id, lens, applies_to, source, lang, question, options`.
 
-- `applies_to`: `src`, `test`, `any` or `outline`.
-- `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked.
-- `lang`: empty for every language, or one language name for a language-pack question.
+- `applies_to`: `src`, `test`, `any`, `outline` or `repo`. A `repo` question has one answer for each repo
+  or module, read by a script from a manifest such as `go.mod`; it is never asked of the model, and one
+  answer is enough for a repo to vote.
+- `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked. A
+  question can be script-answered in one language and model-answered in another.
+- `lang`: empty for every language, or one language name for a language-pack question. Pack ids carry the
+  language: `GO-01` and so on.
 - `options`: separated by `;`. A trailing `*` marks an option that means "not there".
 - There is no "mixed" option. When a unit shows two styles the model writes two lines.
 

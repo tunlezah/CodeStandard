@@ -74,3 +74,14 @@ def import_graph(lang, root, file_imports):
         built = READERS[lang].repo_graph(root, file_imports)
         return (*built, READERS[lang].GRAPH_UNIT) if built else None
     return None
+
+
+def repo_answers(lang, root, paths):
+    """Answer the questions that have one answer for a whole repo or module in this language.
+
+    paths are the repo's in-scope files of the language. Returns [(path, question id, option,
+    line, anchor)], the path being the file the answer was read from, such as go.mod.
+    """
+    if lang in READERS and hasattr(READERS[lang], "repo_answers"):
+        return READERS[lang].repo_answers(root, paths)
+    return []

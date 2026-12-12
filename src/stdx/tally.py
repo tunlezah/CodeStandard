@@ -248,7 +248,7 @@ def run_tally(ctx):
         source_answers = observed[(lang, qid)]
         view = file_view(source_answers, q["absent"])
         repo_lists = {repo: [sorted(options) for options in files.values()] for repo, files in view.items()}
-        outline = q["applies_to"] == "outline"
+        outline = q["applies_to"] in ("outline", "repo")  # one unit of evidence for each repo
         min_units = 1 if outline else th["min_evidence_units"]
         # a repo has exactly one outline, so one unit is all the evidence it can give on those questions
         min_files = 1 if outline else th["min_files_per_repo"]

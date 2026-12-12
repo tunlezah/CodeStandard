@@ -494,7 +494,7 @@ class GoMeasureTest(Tmp):
         self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
         work = self.tmp / "stdx-work"
         script = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["lang"] == "go"]
-        self.assertEqual({a["qid"] for a in script}, {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"})
+        self.assertLessEqual({"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}, {a["qid"] for a in script})
         asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "go" for q in call["qids"]}
         self.assertFalse(asked & {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "TYP-01", "TST-01", "DEP-05"})
         self.assertTrue(asked)  # the questions that need reading are still put to the model
@@ -591,6 +591,161 @@ class GoGraphTest(Tmp):
         outline = (self.tmp / "stdx-work" / "plan" / "outline" / "a.txt").read_text()
         self.assertIn("GO IMPORT GRAPH: 4 packages, 3 internal imports, 0 import cycles", outline)
         self.assertIn("most imported: internal/store (by 2 packages)", outline)
+
+
+IDIOMS_GO = """package orders
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"unsafe"
+)
+
+// TODO(maria): split this file. See SHOP-142.
+// FIXME this leaks
+
+// ---------- loading ----------
+
+type Order struct {
+	UserID    string
+	ApiKey    string
+	isPaid    bool
+	Cancelled bool
+	ctx       context.Context
+}
+
+func (o *Order) Load(ctx context.Context, orderID string) (found bool, err error) {
+	if err := o.fetch(ctx); err != nil {
+		return false, fmt.Errorf("load %s: %w", orderID, err)
+	}
+	if errors.Is(err, ErrMissing) || err == ErrGone {
+		return false, err
+	}
+	return true, nil
+}
+
+func (self *Order) fetch(ctx context.Context) error {
+	var wg sync.WaitGroup
+	go func() { wg.Done() }()
+	var anything interface{} = unsafe.Sizeof(self)
+	_ = anything //nolint:errcheck // the size is only logged
+	slog.Info("fetched") //nolint
+	return fmt.Errorf("fetch failed: %v", errBase)
+}
+
+func process(retries int, ctx context.Context) any {
+	panic("unreachable")
+}
+
+func init() {}
+"""
+IDIOMS_TEST_GO = """package orders_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestLoad(t *testing.T) {
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { require.NoError(t, tc.err) })
+	}
+}
+
+func TestLoad_MissingOrder(t *testing.T) {}
+"""
+
+
+class GoPackTest(Tmp):
+    def options(self, text, path):
+        found = {}
+        for qid, option, line, anchor in lang_go.measure(text, path)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def test_what_the_code_does_is_read_off_its_declarations(self):
+        found = self.options(IDIOMS_GO, "orders.go")
+        self.assertEqual(found["GO-01"], {"all_capitals": (18, "UserID"), "title_case": (19, "ApiKey")})
+        self.assertEqual(found["GO-02"], {"one_or_two_letters": (25, "o"), "self_or_this": (35, "self")})
+        self.assertEqual(
+            {option: anchor for option, (_, anchor) in found["GO-03"].items()},
+            {
+                "wrapped_with_w": "fmt.Errorf(",
+                "returned_as_is": "return false, err",
+                "formatted_without_w": "fmt.Errorf(",
+            },
+        )
+        self.assertEqual(
+            found["GO-04"], {"errors_is_or_as": (29, "errors.Is("), "direct_comparison": (29, "err == ErrGone")}
+        )
+        self.assertEqual(found["GO-05"], {"panics": (45, "panic(")})
+        self.assertEqual(set(found["GO-06"]), {"first_parameter", "later_parameter", "stored_in_struct"})
+        self.assertEqual(found["GO-06"]["stored_in_struct"], (22, "ctx"))
+        self.assertEqual(found["GO-07"], {"named_results": (25, "Load"), "unnamed_results": (35, "fetch")})
+        self.assertEqual(found["GO-08"], {"init_function": (48, "init")})
+        self.assertEqual(set(found["GO-09"]), {"any", "interface_braces"})
+        self.assertEqual(found["GO-10"], {"slog": (7, "log/slog")})
+        self.assertEqual(found["GO-11"], {"wait_group": (37, "go func")})
+        self.assertEqual(found["GO-12"], {"unsafe": (9, "unsafe")})
+        self.assertEqual(found["NAM-07"], {"prefixed": (20, "isPaid"), "not_prefixed": (25, "found")})
+
+    def test_comments_answer_the_questions_about_markers_banners_and_suppressions(self):
+        found = self.options(IDIOMS_GO, "orders.go")
+        self.assertEqual(set(found["DOC-07"]), {"with_owner_or_ticket", "bare"})
+        self.assertEqual(found["DOC-07"]["bare"][0], 13)
+        self.assertEqual(found["DOC-09"], {"used": (15, "// ---------- loading ----------")})
+        self.assertEqual(set(found["SEC-06"]), {"with_reason", "without_reason"})
+        self.assertEqual((found["SEC-06"]["with_reason"][0], found["SEC-06"]["without_reason"][0]), (39, 40))
+        plain = self.options("package a\n\n// A table:\n//\t------  ------\nfunc run() {}\n", "a.go")
+        self.assertEqual(plain["DOC-07"], {"none_present": (0, "")})
+        self.assertEqual(plain["DOC-09"], {"not_used": (0, "")})  # a table rule is not a section break
+        self.assertEqual(plain["SEC-06"], {"no_suppressions": (0, "")})
+        self.assertEqual(plain["GO-05"], {"no_panic": (0, "")})
+        self.assertEqual(plain["GO-12"], {"neither": (0, "")})
+
+    def test_test_files_answer_the_questions_about_tests_and_not_those_about_production_code(self):
+        found = self.options(IDIOMS_TEST_GO, "orders_test.go")
+        self.assertEqual(found["GO-13"], {"external_test_package": (1, "orders_test")})
+        self.assertEqual(found["GO-14"], {"testify": (6, "github.com/stretchr/testify/require")})
+        self.assertEqual(found["GO-15"], {"TestName": (9, "TestLoad"), "TestName_Case": (15, "TestLoad_MissingOrder")})
+        self.assertEqual(found["TST-06"], {"used": (10, "range")})
+        self.assertFalse({"GO-03", "GO-05", "GO-08", "GO-10", "GO-12"} & set(found))
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        for text, path in ((IDIOMS_GO, "orders.go"), (IDIOMS_TEST_GO, "orders_test.go")):
+            lines = text.splitlines()
+            for qid, option, line, anchor in lang_go.measure(text, path)["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_module_questions_are_answered_once_per_module_and_become_rules(self):
+        files = {
+            "go.mod": (
+                "module example.com/shop\n\nrequire example.com/lib v1.2.0\n\nreplace example.com/lib => ../lib\n"
+            ),
+            "vendor/modules.txt": "# example.com/lib v1.2.0\n",
+            "orders/orders.go": IDIOMS_GO,
+            "orders/orders_test.go": IDIOMS_TEST_GO,
+            "CONTRIBUTING.md": "# Contributing\n\nWrap errors with %w.\n",
+        }
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        answers = {a["qid"]: a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["path"] == "go.mod"}
+        self.assertEqual((answers["GO-16"]["option"], answers["GO-17"]["option"]), ("vendored", "replace_used"))
+        self.assertEqual((answers["GO-17"]["line"], answers["GO-17"]["anchor"]), (5, "replace"))
+        calls = read_jsonl(work / "plan" / "calls.jsonl")
+        asked_of_code = {q for call in calls if call["role"] != "doc" for q in call["qids"]}
+        self.assertFalse({q for q in asked_of_code if q.startswith("GO-")})  # no model call for the pack
+        # the contributor guide of a Go repo may state Go rules, so it is asked about them
+        self.assertIn("GO-03", {q for call in calls if call["role"] == "doc" for q in call["qids"]})
+        standard = (work / "out" / "CODING_STANDARD.md").read_text()
+        for heading in ("#### GO-16", "#### GO-17", "#### GO-13", "#### GO-10"):
+            self.assertIn(heading, standard)
 
 
 class CommentsTest(unittest.TestCase):

@@ -68,6 +68,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(retry["evidence_share"], round(retry["files_with_evidence"] / retry["files_asked"], 3))
         self.assertNotIn("of 0 asked files", standard)
         self.assertEqual(self.run_cli("check"), 0)
+        # nobody is asked another language's questions, not even the contributor guides
+        asked = {q for call in read_jsonl(self.work / "plan" / "calls.jsonl") for q in call["qids"]}
+        self.assertEqual({q for q in asked if q.startswith("GO-")}, set())
         manifest = read_json(self.work / "out" / "manifest.json")
         self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
 

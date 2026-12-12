@@ -326,7 +326,7 @@ def load_questions(paths):
                     problems.append("duplicate id")
                 if question["lens"] not in LENS_NAMES:
                     problems.append("unknown lens")
-                if question["applies_to"] not in ("src", "test", "any", "outline"):
+                if question["applies_to"] not in ("src", "test", "any", "outline", "repo"):
                     problems.append("bad applies_to")
                 if question["source"] not in ("model", "script"):
                     problems.append("bad source")
