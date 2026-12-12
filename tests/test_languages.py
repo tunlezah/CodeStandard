@@ -235,12 +235,15 @@ class HeaderLanguageTest(Tmp):
         # what stands under #ifdef __cplusplus, in a comment or in a name is not C++ code
         self.assertEqual(header_language(C_API_H, {"c"}), "c")
         self.assertEqual(header_language(C_API_H, {"c", "cpp"}), "c")
+        # its extern "C" wrapper says it is written for C, even in a directory of C++
+        self.assertEqual(header_language(C_API_H, {"cpp"}), "c")
+        self.assertEqual(header_language("#define ORDERS_MAX 8\n", {"cpp"}), "cpp")
         self.assertEqual(header_language("#include <stdint.h>\nint class_of(int klass);\n", set()), "c")
 
     def test_a_header_that_could_be_either_goes_with_its_directory(self):
         plain = "#define ORDERS_MAX 8\nint order_count(void);\n"
         files = {
-            "core/orders.h": plain, "core/orders.cpp": "int order_count() { return 0; }\n",
+            "core/orders.h": plain, "core/orders.cpp": "int order_count() { return 0; }\n", "core/c_api.h": C_API_H,
             "legacy/orders.h": plain, "legacy/orders.c": "int order_count(void) { return 0; }\n",
             "mixed/orders.h": plain, "mixed/a.c": "int a;\n", "mixed/b.cc": "int b;\n",
             "include/shop/orders.h": plain, "include/shop/store.h": "namespace shop { class Store; }\n",
@@ -254,6 +257,7 @@ class HeaderLanguageTest(Tmp):
             langs,
             {
                 "core/orders.h": "cpp",  # beside C++ sources
+                "core/c_api.h": "c",  # the C interface of a C++ library
                 "legacy/orders.h": "c",
                 "mixed/orders.h": "c",  # beside both, and nothing in it needs C++
                 "include/shop/orders.h": "cpp",  # a directory of headers follows the headers that show C++

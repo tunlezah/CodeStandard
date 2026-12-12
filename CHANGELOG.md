@@ -4,9 +4,11 @@
 
 - A `.h` file is C or C++ by what it holds, not always C. Anything a C compiler would refuse makes it C++: a
   class, a namespace, a template, an access label, `std::`, a C++ cast, or a standard header named without
-  `.h`. What stands under `#ifdef __cplusplus` does not count, so a C header with an `extern "C"` wrapper stays
-  C. A header that could be either goes with its directory: C++ beside C++ sources and no `.c` file, or, in a
-  directory of headers alone, beside a header that is C++. (Part of backlog item 41.)
+  `.h`. What stands under `#ifdef __cplusplus` does not count, and an `extern "C"` wrapper there marks a header
+  written for C, so the C interface of a C++ library stays C. A header that could still be either goes with its
+  directory: C++ beside C++ sources and no `.c` file, or, in a directory of headers alone, beside a header that
+  is C++. On the test corpus of 2,641 headers, 1,334 are C++ by their own code and 220 by their directory.
+  (Part of backlog item 41.)
 - Added a Rust question pack, RS-01 to RS-25, answered by script over every Rust file: `unwrap` and `expect`
   outside tests, the macros that panic, the error type fallible functions return (the crate's own, a
   library's, `anyhow` or `eyre`, a boxed `dyn Error`, the standard library's, or a string), whether error types

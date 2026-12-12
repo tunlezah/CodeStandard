@@ -58,6 +58,8 @@ CPP_ONLY = re.compile(
     r"|^[ \t]*#[ \t]*include[ \t]*<[a-z_]+>",
     re.M,
 )
+# extern "C" with its literal blanked: the wrapper a C header opens for the C++ code that includes it
+C_LINKAGE = re.compile(r"\bextern\s+(?:\{|$)")
 CONDITIONAL = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
 DOC_NAME = re.compile(r"(contributing|style|coding|standard|convention|hacking)", re.I)
 TEST_DIRS = ("test", "tests", "spec", "specs", "__tests__")
@@ -160,13 +162,14 @@ def last_changes(root):
     return seen
 
 
-def c_only_lines(text):
-    """Return the lines of a header that a C compiler reads, comments and literals blanked.
+def header_lines(text):
+    """Return (the lines of a header that a C compiler reads, the lines only a C++ compiler reads).
 
-    The lines under #ifdef __cplusplus, and under the #else of #ifndef __cplusplus, are left out:
-    a C header may keep an extern "C" wrapper or a few C++ helpers there and still be a C header.
+    Comments and literals are blanked. The second list holds what stands under #ifdef __cplusplus
+    and under the #else of #ifndef __cplusplus: a C header may keep an extern "C" wrapper or a few
+    C++ helpers there and still be a C header.
     """
-    kept, stack = [], []
+    kept, cpp_only, stack = [], [], []
     for line in mask(text, "c").splitlines():
         match = CONDITIONAL.match(line)
         if match:
@@ -179,24 +182,28 @@ def c_only_lines(text):
                 stack[-1] = {"cpp": "c", "c": "cpp"}.get(stack[-1], "no") if word == "else" else "no"
             elif word == "endif" and stack:
                 stack.pop()
-        elif "cpp" not in stack:
-            kept.append(line)
-    return kept
+        else:
+            (cpp_only if "cpp" in stack else kept).append(line)
+    return kept, cpp_only
 
 
 def shows_cpp(text):
     """True when a header holds code a C compiler would not accept."""
-    return bool(CPP_ONLY.search("\n".join(c_only_lines(text))))
+    return bool(CPP_ONLY.search("\n".join(header_lines(text)[0])))
 
 
 def header_language(text, beside):
     """Return 'cpp' or 'c' for a .h file. beside holds the languages of the files in its directory.
 
-    Its own code decides first: anything a C compiler would not accept makes it C++. A header that
-    could be either, such as one that only declares functions and structs, goes with its
-    directory: C++ when everything beside it is C++.
+    Its own code decides first: anything a C compiler would not accept makes it C++, and an
+    extern "C" wrapper under #ifdef __cplusplus marks a header written for C. A header that could
+    still be either, such as one that only defines macros, goes with its directory: C++ when
+    everything beside it is C++.
     """
-    return "cpp" if shows_cpp(text) or beside == {"cpp"} else "c"
+    for_c, for_cpp = header_lines(text)
+    if CPP_ONLY.search("\n".join(for_c)):
+        return "cpp"
+    return "cpp" if beside == {"cpp"} and not any(C_LINKAGE.search(line) for line in for_cpp) else "c"
 
 
 def languages_beside(root, paths):

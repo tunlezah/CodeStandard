@@ -113,7 +113,8 @@ A question marked `source=script` in the bank goes to the model for any language
 
 A file's language comes from its ending, except for `.h`, which C and C++ share. The inventory reads the
 header: code a C compiler would refuse (a class, a namespace, a template, `std::`) makes it C++, and what
-stands under `#ifdef __cplusplus` is not counted. A header that could be either goes with its directory.
+stands under `#ifdef __cplusplus` is not counted. An `extern "C"` wrapper there marks a header written for
+C. A header that could still be either goes with its directory.
 
 The Rust pack counts only what the code chose. A method of a trait implementation is left out of the
 error-type question, because `FromStr` or `Read` wrote its signature; so is an error type that is a type
