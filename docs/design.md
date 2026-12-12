@@ -91,7 +91,7 @@ and avoid-pattern hits in them are counted separately.
 | NAM-05 file-name case, TST-01 test location | all | from paths |
 | NAM-01 to NAM-04 naming case | Python | `ast` |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | C | `lang_c.py`: declarations read by `lang_cfamily.py`, checked against libclang. A prefix in capitals or a type's PascalCase name (`ZSTD_compressBound`, `Reader_init`) is set aside before a function name is judged. |
-| NAM-01, NAM-03, NAM-04 naming case | C++ | `lang_cpp.py`: conservative regex for function names, type declarations and `#define` names |
+| NAM-01 to NAM-04 and NAM-08 naming, DOC-01 doc comment coverage | C++ | `lang_cpp.py`: declarations read by `lang_cfamily.py`, checked against libclang. A constructor, destructor, operator or a method that overrides a base class's (`override`, `final`) names nothing of its author's and is not judged. NAM-08 judges the data members that are private or protected: `count_`, `m_count` and `mCount` carry a mark, and a member with none is marked by its access label alone. |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | Go | `lang_go.py`: declarations read from the tokens of `lexing.py`, checked against `go/parser` |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage, TST-01 tests inside a source file | Rust | `lang_rust.py`: items read from the tokens of `lexing.py`, checked against `syn`. Test code, and names that a C interface decides, are not judged. |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
@@ -100,7 +100,7 @@ and avoid-pattern hits in them are counted separately.
 | DEP-05 version pinning | C, C++ | `cbuild.py`: the build files in the code's directories and the directories above them. CMake's `FetchContent`, `ExternalProject`, CPM, `find_package` and `pkg_check_modules`, with the variables set one way only; Meson's `dependency()` calls and the wrap files of its subprojects; `conanfile.txt`, and `conanfile.py` read as a syntax tree, never run; `vcpkg.json` with its baseline and overrides; `MODULE.bazel` and `WORKSPACE`; `PKG_CHECK_MODULES` in `configure.ac`; `.gitmodules`. A commit, a release tag or a download checked against a hash is exact; a minimum is a range; a branch, or a library asked for by name with no version, is unpinned. A version the build works out, CMake's find modules and the toolchain (threads, Python) are not counted. |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
-| Function length | Go, Rust, C | `lang_go.py`, `lang_rust.py`, `lang_c.py` |
+| Function length | Go, Rust, C, C++ | `lang_go.py`, `lang_rust.py`, `lang_c.py`, `lang_cpp.py` |
 | GO-01 to GO-17: initialisms, receiver names, error wrapping and comparison, panics, context placement, named results, init, `any`, logging package, goroutine waiting, unsafe and cgo, test package, assertion library, test names, vendoring, replace directives | Go | `pack_go.py`, from the declarations, the blanked code, the imports and `go.mod` |
 | NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
 | DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
@@ -111,8 +111,8 @@ and avoid-pattern hits in them are counted separately.
 | NAM-07 boolean prefixes, DOC-02 doc comment format, DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions and warning pragmas with a reason, ERR-08 assertions outside tests, TYP-02 mutable file-level variables, TYP-06 enums or runs of `#define` constants, TYP-08 `snprintf` or `strcat`, TYP-10 threads or processes, DEP-04 `system` and `popen` or `exec` | C | `pack_c.py`: `bool` parameters and fields; `/**`, `///` and `@param`; `NOLINT`, `cppcheck-suppress`, `coverity[...]` and `#pragma ... diagnostic ignored`; an `exec` of a shell with `-c` runs a string. DOC-02, TYP-06, TYP-08 and DEP-04 are now `source=script` in the bank. |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Import graph between module files | Rust | `use` paths and paths spelled out in the code (`crate::`, `super::`, `self::`), followed to the longest module that has a file; the library crates of a workspace are named from their `Cargo.toml`. A `#[path]` attribute is not followed. |
-| Include graph between modules | C | `lang_c.py`: an `#include` followed to a C file of the repo as the reader resolves it. A module is a `.c` file with the `.h` file of the same name (in its directory, or anywhere when the name is unique) and the private headers beside it (`store_internal.h`); any other file is a module alone. |
-| Large files cut at declarations, header repeated | Python, Go, Rust, C | `ast`; `lang_go.py`; `lang_rust.py`, which also cuts an `impl`, trait or module too large for one chunk at the items inside it; `lang_c.py`, whose header runs to the last `#include` above the first function and whose chunks start with the comment and an opening `#if` above a declaration. Other languages are cut by line count. |
+| Include graph between modules | C, C++ | `lang_c.py`, `lang_cpp.py`: an `#include` followed to a file of the repo in the same language as the reader resolves it. A module is a `.c` file with the `.h` file of the same name (in its directory, or anywhere when the name is unique) and the private headers beside it (`store_internal.h`); any other file is a module alone. A C++ module is a source file (`.cc`, `.cpp`, `.cxx`) with the header of the same name (`.h`, `.hh`, `.hpp`, `.hxx`): `src/store.{cc,h}`. |
+| Large files cut at declarations, header repeated | Python, Go, Rust, C, C++ | `ast`; `lang_go.py`; `lang_rust.py`, which also cuts an `impl`, trait or module too large for one chunk at the items inside it; `lang_c.py`, whose header runs to the last `#include` above the first function and whose chunks start with the comment and an opening `#if` above a declaration; `lang_cpp.py`, which cuts as `lang_c.py` does, and for which a namespace is not a declaration of its own: the declarations in it are. Other languages are cut by line count. |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.
 
@@ -188,6 +188,15 @@ declaration in one of the repo's headers; a header counts the functions it decla
 body is a type (`#define API void`) or a call without arguments is not one. Names of functions that
 a macro writes (`TEST(a, b) { ... }`) and `main` are not judged.
 
+The C++ measurer, `lang_cpp.py`, answers from the same reading. A header's interface is the functions
+and public methods it declares outside an unnamed namespace and outside a namespace whose name ends in
+`detail`, `internal` or `impl`; a source file's is the free functions it defines outside one, and the
+methods it defines that a header of the repo declares, which are documented by the comment at their
+declaration in that header. Constructors, destructors, operators and methods that override a base
+class's are named by the language or the base, and are neither judged for their names nor counted
+for documentation. A constant is a `#define` with a value, an enumerator, or a `const` or `constexpr`
+variable or static member.
+
 The Rust pack counts only what the code chose. A method of a trait implementation is left out of the
 error-type question, because `FromStr` or `Read` wrote its signature; so is an error type that is a type
 parameter or an associated type. `x.expect("(")?` is a parser's own method, not `Option::expect`. A
@@ -226,8 +235,8 @@ not. A local variable is declared after statements when a statement of its own b
 a macro alone on a line, such as `Py_BEGIN_ALLOW_THREADS`, is not counted as one.
 
 C settles five: every parameter and result has a declared type, and there are no classes, no
-inheritance, no exceptions and no comprehensions. C++ naming is still read by regular expressions in
-`lang_cpp.py`, and its local-variable naming (NAM-02) is asked of the model.
+inheritance, no exceptions and no comprehensions. C++ settles one: every parameter and result has a
+declared type.
 
 ## Finding what the team avoids
 

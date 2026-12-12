@@ -3425,5 +3425,155 @@ class CommentsTest(unittest.TestCase):
         )
 
 
+
+ORDERS_HPP = """#pragma once
+#include <string>
+#include <vector>
+
+namespace shop {
+constexpr int kMaxOrders = 64;
+#define ORDERS_LIMIT 8
+
+// An order book keeps the open orders of one market.
+class OrderBook : public Book {
+ public:
+  explicit OrderBook(int capacity);
+  ~OrderBook() override;
+  // Adds an order and returns its id.
+  int addOrder(const std::string& name);
+  int orderCount() const;
+  void Reset() override;
+  bool operator==(const OrderBook& other) const;
+
+ private:
+  int count_ = 0;
+  std::vector<std::string> names_;
+  int m_capacity;
+  static constexpr int kGrowth = 2;
+};
+
+namespace detail {
+int growthFor(int size);
+}
+}  // namespace shop
+"""
+
+ORDERS_CC = """#include "orders.hpp"
+
+#include <algorithm>
+
+namespace shop {
+namespace {
+int clampSize(int size) { int boundedSize = std::min(size, kMaxOrders); return boundedSize; }
+}  // namespace
+
+OrderBook::OrderBook(int capacity) : m_capacity(capacity) {}
+
+int OrderBook::addOrder(const std::string& name) {
+  names_.push_back(name);
+  int orderId = count_++;
+  return orderId;
+}
+
+int OrderBook::orderCount() const { return count_; }
+
+// Returns a book with room for size orders.
+OrderBook makeBook(int size) { return OrderBook(clampSize(size)); }
+
+int undocumentedHelper(int size) { return size; }
+}  // namespace shop
+"""
+
+CPP_REPO = {"src/orders.hpp": ORDERS_HPP, "src/orders.cc": ORDERS_CC}
+
+
+class CppMeasureTest(Tmp):
+    def options(self, text, path, context=None):
+        found = {}
+        for qid, option, line, anchor in lang_cpp.measure(text, path, context)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def context(self):
+        """Write the orders repo and return what its files tell each other."""
+        self.write_repo(CPP_REPO)
+        return lang_cpp.repo_context(self.tmp / "repo", [(path, "cpp") for path in CPP_REPO])
+
+    def test_names_the_author_chose_are_judged(self):
+        found = self.options(ORDERS_HPP, "src/orders.hpp")
+        # Reset overrides a base's method and names nothing of the author's; constructors and operators neither
+        self.assertEqual(found["NAM-01"], {"camelCase": (15, "addOrder")})
+        self.assertEqual(found["NAM-03"], {"PascalCase": (10, "OrderBook")})
+        self.assertEqual(found["NAM-04"], {"other": (6, "kMaxOrders"), "UPPER_SNAKE": (7, "ORDERS_LIMIT")})
+        # count_ and names_ carry a marker; m_capacity another
+        self.assertEqual(found["NAM-08"], {"other_marker": (21, "count_")})
+
+    def test_locals_and_the_unnamed_namespace(self):
+        found = self.options(ORDERS_CC, "src/orders.cc")
+        self.assertEqual(found["NAM-02"], {"camelCase": (7, "boundedSize")})
+        self.assertEqual(found["NAM-01"], {"camelCase": (7, "clampSize")})
+
+    def test_documentation_is_looked_for_in_the_header_of_a_method(self):
+        context = self.context()
+        self.assertEqual(context["public"], {"OrderBook::OrderBook", "OrderBook::addOrder", "OrderBook::orderCount"})
+        self.assertEqual(context["documented"], {"OrderBook::addOrder"})
+        header = self.options(ORDERS_HPP, "src/orders.hpp", context)
+        self.assertEqual(header["DOC-01"], {"some": (15, "addOrder")})  # growthFor is in a detail namespace
+        source = self.options(ORDERS_CC, "src/orders.cc", context)
+        # addOrder through the header, makeBook at its definition; clampSize is internal to the file
+        self.assertEqual(source["DOC-01"], {"some": (12, "addOrder")})
+
+    def test_function_lengths_symbols_and_includes(self):
+        measured = lang_cpp.measure(ORDERS_CC, "src/orders.cc")
+        self.assertEqual(measured["function_lines"], [1, 1, 5, 1, 1, 1])
+        self.assertIn("OrderBook::addOrder(name)", measured["symbols"])
+        self.assertEqual(measured["imports"], ['"orders.hpp"', "<algorithm>"])
+        header = lang_cpp.measure(ORDERS_HPP, "src/orders.hpp")
+        self.assertEqual(header["symbols"][:2], ["class OrderBook : Book", "OrderBook::OrderBook(capacity)"])
+        self.assertNotIn("OrderBook::count_", " ".join(header["symbols"]))
+        self.assertIsNone(lang_cpp.measure("int broken(int a {\n", "broken.cc"))
+
+    def test_a_large_file_is_cut_at_declarations(self):
+        text = "#include <vector>\n\nnamespace shop {\n" + "".join(
+            f"// step{i} explains itself.\nint step{i}(int n) {{\n" + "  n += 1;\n" * 6 + "  return n;\n}\n"
+            for i in range(12)
+        ) + "}  // namespace shop\n"
+        lines = text.splitlines()
+        header_end, spans = lang_cpp.chunk(text, 150)
+        self.assertEqual(lines[header_end - 1], "#include <vector>")
+        self.assertGreater(len(spans), 3)
+        for first, _ in spans[1:]:
+            self.assertRegex(lines[first - 1], r"^// step\d+ explains itself\.$")
+
+    def test_a_source_file_and_its_header_are_one_module(self):
+        files = {
+            "src/orders.cc": '#include "orders.hpp"\n#include "stock.h"\n',
+            "src/orders.hpp": "",
+            "src/stock.cc": '#include "stock.h"\n#include "orders.hpp"\n',
+            "src/stock.h": "",
+            "src/stock_internal.h": '#include "stock.h"\n',
+            "src/main.cpp": '#include "orders.hpp"\n#include <vector>\n',
+        }
+        names = lang_c.module_names(sorted(files), lang_cpp.SOURCE_ENDINGS, lang_cpp.HEADER_ENDINGS)
+        self.assertEqual(names["src/orders.hpp"], "src/orders.{cc,hpp}")
+        self.assertEqual(names["src/stock_internal.h"], "src/stock.{cc,h}")
+        imports = {path: lang_cpp.measure(text, path)["imports"] for path, text in files.items()}
+        edges, cycles = lang_cpp.repo_graph(self.tmp, imports)
+        self.assertEqual(edges["src/main.cpp"], {"src/orders.{cc,hpp}"})
+        self.assertEqual(cycles, [["src/orders.{cc,hpp}", "src/stock.{cc,h}"]])
+
+    def test_a_cpp_repo_is_measured_by_script(self):
+        config = self.write_repo(CPP_REPO)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        script = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["lang"] == "cpp"]
+        self.assertLessEqual({"NAM-01", "NAM-02", "NAM-03", "NAM-04", "NAM-08", "DOC-01"}, {a["qid"] for a in script})
+        asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "cpp" for q in call["qids"]}
+        self.assertFalse(asked & {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "NAM-08", "DOC-01", "TYP-01"})
+        self.assertTrue(asked)
+        outline = (work / "plan" / "outline" / "a.txt").read_text()
+        self.assertIn("OrderBook::addOrder(name)", outline)
+
+
 if __name__ == "__main__":
     unittest.main()

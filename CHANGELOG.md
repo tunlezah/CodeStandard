@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The measure stage reads C++ with the reader, as it reads C (`lang_cpp.py`). Scripts now answer NAM-01 to
+  NAM-04, NAM-08 and DOC-01 for C++: local variable names, the marks on private and protected data members
+  (`count_`, `m_count`, `mCount`, or the access label alone) and doc comments are newly measured, and
+  function, type and constant names come from the declarations rather than line patterns. Constructors,
+  destructors, operators and methods that override a base class's are not judged for their names. A header's
+  interface is its free functions and public methods outside an unnamed namespace or one whose name ends in
+  `detail`, `internal` or `impl`, and a method defined in a source file is documented by the comment at its
+  declaration in the repo's header. NAM-08 is now `source=script`; C++ settles TYP-01. Function lengths are
+  measured for C++, the outline's symbols and includes come from the reader, a large C++ file is cut at its
+  declarations as a C file is, and the architecture lens is shown an include graph between C++ modules, a
+  source file with the header of the same name. On five C++ repos (ninja, pybind11, greenlet, re2, abseil)
+  the plan asks the model 2,121 C++ questions instead of 2,223. It makes 554 calls instead of 547 and its input
+  grows from 7,131,935 to 7,627,730 tokens. The C++ units grow from 839,041 to 910,357 tokens: cut at
+  declarations, the chunks cover 3,163 more lines, and 1,362 lines of includes are shown again above later
+  chunks. re2's units need one more call per lens. (Part of backlog items 3, 4 and 21.)
 - The reader in `lang_cfamily.py` now reads C++ as well as C. A `<` after a name opens a template's arguments
   when its `>` comes before anything they cannot hold, so `std::map<int, std::vector<int>>` pairs and
   `a < b && c > d` compares. A class, struct or union is read member by member: data members with their access,
@@ -80,7 +95,7 @@
   settles TYP-01, STR-01, STR-02, ERR-02 and TYP-07, which are no longer asked. Function lengths are now
   measured for C, and the outline's symbols and includes come from the reader. On six C repos (brotli,
   hiredis, lz4, psutil, uwsgi, python-zstandard) the plan asks the model 2,162 C questions instead of 2,484,
-  in the same 664 calls. C++ keeps the regular expressions, now in `lang_cpp.py`.
+  in the same 664 calls.
 - A `.h` file is C or C++ by what it holds, not always C. Anything a C compiler would refuse makes it C++: a
   class, a namespace, a template, an access label, `std::`, a C++ cast, or a standard header named without
   `.h`. What stands under `#ifdef __cplusplus` does not count, and an `extern "C"` wrapper there marks a header
