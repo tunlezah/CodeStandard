@@ -12,6 +12,11 @@ import os
 
 FUNCTION, VARIABLE, PARAMETER, STRUCT, UNION, ENUM, FIELD, ENUM_CONSTANT, TYPEDEF = 8, 9, 10, 2, 3, 5, 6, 7, 20
 MACRO_DEFINITION, INCLUSION = 501, 503
+# C++
+CLASS, METHOD, NAMESPACE, LINKAGE_SPEC, CONSTRUCTOR, DESTRUCTOR, CONVERSION = 4, 21, 22, 23, 24, 25, 26
+FUNCTION_TEMPLATE, CLASS_TEMPLATE, PARTIAL_SPECIALIZATION, TYPE_ALIAS = 30, 31, 32, 36
+TYPE_ALIAS_TEMPLATE, FRIEND, UNEXPOSED_DECL = 601, 603, 1
+ACCESS = {1: "public", 2: "protected", 3: "private"}
 STORAGE_EXTERN, STORAGE_STATIC = 2, 3
 ERROR = 3
 DETAILED_PREPROCESSING_RECORD, KEEP_GOING = 0x01, 0x200
@@ -94,6 +99,14 @@ SIGNATURES = {
     "clang_Cursor_getNumArguments": (ctypes.c_int, [Cursor]),
     "clang_Cursor_getArgument": (Cursor, [Cursor, ctypes.c_uint]),
     "clang_getFile": (ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_char_p]),
+    "clang_getCursorSemanticParent": (Cursor, [Cursor]),
+    "clang_getCursorLexicalParent": (Cursor, [Cursor]),
+    "clang_getTemplateCursorKind": (ctypes.c_int, [Cursor]),
+    "clang_getCXXAccessSpecifier": (ctypes.c_int, [Cursor]),
+    "clang_CXXMethod_isConst": (ctypes.c_uint, [Cursor]),
+    "clang_CXXMethod_isVirtual": (ctypes.c_uint, [Cursor]),
+    "clang_CXXMethod_isDefaulted": (ctypes.c_uint, [Cursor]),
+    "clang_CXXMethod_isPureVirtual": (ctypes.c_uint, [Cursor]),
     "clang_getSkippedRanges": (ctypes.POINTER(RangeList), [ctypes.c_void_p, ctypes.c_void_p]),
     "clang_disposeSourceRangeList": (None, [ctypes.POINTER(RangeList)]),
 }

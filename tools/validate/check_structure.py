@@ -4,6 +4,7 @@
     python3 tools/validate/check_structure.py go   PATH...    needs the go command
     python3 tools/validate/check_structure.py rust PATH...    needs cargo and the syn crate
     python3 tools/validate/check_structure.py c    PATH... [-- CLANG FLAGS]    needs libclang
+    python3 tools/validate/check_structure.py cpp  PATH... [-- CLANG FLAGS]    needs libclang
 
 For every source file under the paths it asks the toolchain's parser for the declarations
 (functions with their receivers, parameters, results and lines, types with their fields and
@@ -11,8 +12,8 @@ methods, constants, variables, imports, and which of them are documented) and co
 with what stdx reads from the same file. It prints how many agree in each category and the
 first differences, and exits 1 if any differ. Nothing in the files is compiled or run.
 
-For C, each path is read as one repository: a macro means what the files a file includes say
-it means. Flags after -- go to clang, for the include folders and macros of the build.
+For C and C++, each path is read as one repository: a macro means what the files a file includes
+say it means. Flags after -- go to clang, for the include folders and macros of the build.
 """
 
 import json
@@ -26,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "src"))
 
 import c_structure  # noqa: E402
+import cpp_structure  # noqa: E402
 from stdx import lang_go, lang_rust  # noqa: E402
 
 SUFFIXES = {"go": (".go",), "rust": (".rs",)}
@@ -209,11 +211,11 @@ def rust_rows(files):
 def main(argv):
     """Run the check for one language and return the exit code."""
     checks = {"go": go_rows, "rust": rust_rows}
-    if len(argv) < 2 or argv[0] not in (*checks, "c"):
+    if len(argv) < 2 or argv[0] not in (*checks, "c", "cpp"):
         raise SystemExit(__doc__)
-    if argv[0] == "c":
+    if argv[0] in ("c", "cpp"):
         cut = argv.index("--") if "--" in argv else len(argv)
-        rows = c_structure.rows(argv[1:cut], argv[cut + 1 :])
+        rows = (c_structure if argv[0] == "c" else cpp_structure).rows(argv[1:cut], argv[cut + 1 :])
     else:
         files = source_files(argv[1:], argv[0])
         if not files:

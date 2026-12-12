@@ -118,13 +118,16 @@ def code_tokens(text, lang, pattern):
 
 
 def skip_group(toks, index):
-    """Return the index just past the bracket group that opens at toks[index], whatever is nested in it."""
+    """Return the index just past the bracket group that opens at toks[index], whatever is nested in it.
+
+    The C++ reader marks the angle brackets of a template's arguments as '‹' and '›'; they pair too.
+    """
     depth = 0
     while index < len(toks):
         token = toks[index][0]
-        if token in ("(", "[", "{"):
+        if token in ("(", "[", "{", "‹"):
             depth += 1
-        elif token in (")", "]", "}"):
+        elif token in (")", "]", "}", "›"):
             depth -= 1
             if depth <= 0:
                 return index + 1

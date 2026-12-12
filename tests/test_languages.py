@@ -2246,6 +2246,10 @@ class CFamilyScanTest(unittest.TestCase):
         self.assertIsNone(resolve("c/m.c", "x.h", True, index))  # two files end that way and neither is nearer
         self.assertEqual(resolve("lib/a/m.c", "conf.h", False, index), "lib/a/conf.h")  # the nearer of the two
         self.assertIsNone(resolve("a/m.c", "stdio.h", False, index))
+        # read from its folder 'absl', a repo names its own files from the folder above
+        absl = lang_cfamily.include_index(["base/config.h", "debugging/stacktrace.h", "debugging/stacktrace.cc"])
+        self.assertEqual(resolve("debugging/stacktrace.cc", "absl/debugging/stacktrace.h", True, absl),
+                         "debugging/stacktrace.h")
 
 
 STORE_H = """#ifndef STORE_H
@@ -2407,6 +2411,404 @@ LINKAGE_REPO = {
     ),
     "src/report.c": "extern int order_shared(void);\nint report(void) { return order_shared(); }\n",
 }
+
+
+STORE_HPP = """\
+#pragma once
+#include <map>
+#include <string>
+#include "shelf.h"
+
+namespace shop::detail {
+
+using Count = std::size_t;
+using namespace std;
+
+/// A shelf of the store.
+template <typename T, int N = 3>
+class Shelf : public Base<T>, private Other {
+  Q_OBJECT
+ public:
+  explicit Shelf(int size) : size_(size), items_{} {}
+  Shelf(const Shelf&) = delete;
+  virtual ~Shelf() = default;
+  bool operator==(const Shelf& other) const { return size_ == other.size_; }
+  operator bool() const noexcept;
+  T get(std::map<int, std::string> index, int n) const override;
+  static Shelf make();
+  [[nodiscard]] int size() const { int doubled = size_ * 2; return doubled; }
+  Py_ssize_t REFCNT() const noexcept { return size_; }
+
+ private:
+  enum class State : int { kEmpty, kFull };
+  struct Slot { int row; T value; };
+  enum level current {kLow};
+  int size_ = 0;
+  std::vector<T> items_;
+  static constexpr int kMax = 4;
+  friend class Store;
+};
+
+}  // namespace shop::detail
+
+namespace {
+int hidden(int a, std::true_type) {
+  std::vector<int> values{1, 2};
+  std::lock_guard<std::mutex> lock(mu);
+  for (const auto& v : values) { a += v; }
+  if (auto it = values.begin(); it != values.end()) { return *it; }
+  if (ready && done(a)) { resize({a * b, a}); }
+  auto check = [&](int n) -> bool * { int left = n; return nullptr; };
+  struct Meta::Info info = Meta::read(a);
+  return a < 3 ? a : 3;
+}
+}  // namespace
+
+template <typename T>
+T shop::detail::Shelf<T>::get(std::map<int, std::string> index, int n) const {
+  auto found = index.find(n);
+  return T{};
+}
+
+Store::Store(int capacity) noexcept : capacity_(capacity), name_("store") {
+  int unused = 0;
+}
+
+Store::~Store() {}
+std::ostream& operator<<(std::ostream& out, const Store& store) { return out; }
+Store global_store(4, "main");
+int counter{0};
+template class Shelf<int>;
+
+class Store::Aisle : public Base {
+  EXPORT_METHODS
+  int count() const;
+};
+
+void NOINLINE(Store::load)() {}
+
+TEST_CASE(store_opens) {
+  int opened = 1;
+}
+
+template <typename U, std::enable_if_t<std::is_integral<U>::value && !std::is_same<U, bool>::value, int> = 0>
+U twice(U u) { return u * 2; }
+
+void flags(py::array_t<int, py::array::c_style | py::array::forcecast> image) {}
+
+RealStore::RealStore()
+#ifdef _WIN32
+: handle_(nullptr) {
+}
+#else
+{}
+#endif
+
+int after_branch() { return 1; }
+"""
+
+
+class CppScanTest(unittest.TestCase):
+    def setUp(self):
+        self.found = lang_cfamily.scan(STORE_HPP, "cpp")
+
+    def function(self, owner, name, line=None):
+        """Return the one function of the fixture with this owner and name (and name line)."""
+        listed = [f for f in self.found["functions"] if (f["owner"], f["name"]) == (owner, name)]
+        listed = [f for f in listed if line is None or f["name_line"] == line]
+        self.assertEqual(len(listed), 1, (owner, name, [f["name_line"] for f in listed]))
+        return listed[0]
+
+    def test_template_brackets_pair_and_comparisons_do_not(self):
+        text = "std::map<int, std::vector<int>> m; bool x = a < b && c > d; f(i < n, j > 2);"
+        marked = lang_cfamily.mark_angles(lang_cfamily.code_tokens(text, "cpp", lang_cfamily.CODE))
+        self.assertEqual("".join(tok[0] for tok in marked if tok[0] in "<>‹›"), "‹‹››<><>")
+        self.assertTrue(self.found["balanced"])
+        self.assertEqual(self.function("", "twice")["params"], [("u", "U")])  # '&&' and '= 0' in 'template <...>'
+        self.assertEqual(  # '|' joins two flags among template arguments; '::' and '<...>' are written close
+            self.function("", "flags")["params"],
+            [("image", "py::array_t<int, py::array::c_style | py::array::forcecast>")],
+        )
+
+    def test_a_class_and_its_members(self):
+        shelf = next(t for t in self.found["types"] if t["name"] == "Shelf")
+        self.assertEqual(
+            (shelf["kind"], shelf["line"], shelf["space"], shelf["template"]), ("class", 13, "shop::detail", True)
+        )
+        self.assertEqual(shelf["bases"], ["Base<T>", "Other"])
+        self.assertEqual([(n, kind) for n, kind, _ in shelf["fields"]],
+                         [("current", "enum level"), ("size_", "int"), ("items_", "std::vector<T>")])
+        self.assertEqual([n for n, _, _ in shelf["statics"]], ["kMax"])
+        self.assertEqual(shelf["field_access"], ["private", "private", "private"])
+        nested = {t["name"]: t for t in self.found["types"] if t["owner"] == "Shelf"}
+        self.assertEqual((nested["State"]["scoped"], nested["State"]["access"]), (True, "private"))
+        self.assertEqual([n for n, _ in nested["State"]["enumerators"]], ["kEmpty", "kFull"])
+        self.assertEqual([n for n, _, _ in nested["Slot"]["fields"]], ["row", "value"])
+        aisle = next(t for t in self.found["types"] if t["name"] == "Aisle")
+        self.assertEqual((aisle["owner"], aisle["bases"]), ("Store", ["Base"]))  # 'class Store::Aisle : public Base'
+
+    def test_methods_say_what_kind_they_are(self):
+        made = self.function("Shelf", "Shelf", 16)
+        facts = (made["kind"], made["explicit"], made["access"], made["space"])
+        self.assertEqual(facts, ("constructor", True, "public", "shop::detail"))
+        self.assertEqual(made["params"], [("size", "int")])
+        self.assertIsNotNone(made["body"])  # after the initialiser list ': size_(size), items_{}'
+        copied = self.function("Shelf", "Shelf", 17)
+        self.assertEqual((copied["special"], copied["body"]), ("delete", None))
+        gone = self.function("Shelf", "~Shelf")
+        self.assertEqual((gone["kind"], gone["virtual"], gone["special"]), ("destructor", True, "default"))
+        self.assertEqual((self.function("Shelf", "operator==")["kind"], self.function("Shelf", "operator==")["const"]),
+                         ("operator", True))
+        self.assertEqual(self.function("Shelf", "operator bool")["kind"], "conversion")
+        declared = self.function("Shelf", "get", 21)
+        self.assertEqual((declared["override"], declared["const"], declared["body"]), (True, True, None))
+        self.assertEqual(declared["params"], [("index", "std::map<int, std::string>"), ("n", "int")])
+        self.assertTrue(self.function("Shelf", "make")["static"])
+        self.assertEqual(self.function("Shelf", "size")["locals"], [("doubled", 23)])  # after [[nodiscard]]
+        self.assertTrue(self.function("Shelf", "REFCNT")["const"])  # a method named in capitals
+
+    def test_definitions_out_of_their_class(self):
+        get = self.function("Shelf", "get", 52)  # 'shop::detail::Shelf<T>::get': shop and detail are namespaces
+        self.assertEqual(
+            (get["kind"], get["line"], get["template"], get["const"], get["access"]), ("method", 51, True, True, None)
+        )
+        built = self.function("Store", "Store")
+        # 'Store::Store(int capacity) noexcept : capacity_(capacity), ...'
+        self.assertEqual((built["kind"], built["locals"]), ("constructor", [("unused", 58)]))
+        self.assertEqual(self.function("Store", "~Store")["kind"], "destructor")
+        self.assertEqual(self.function("", "operator<<")["kind"], "operator")
+        self.assertEqual(self.function("Store", "load")["kind"], "method")  # 'NOINLINE(Store::load)()'
+        # below a macro that may write a label of its own
+        self.assertEqual(self.function("Store::Aisle", "count")["access"], "unknown")
+        self.assertEqual(self.function("Shelf", "Shelf", 16)["access"], "public")  # Q_OBJECT, then 'public:'
+
+    def test_variables_and_what_is_not_a_function(self):
+        values = [(v["name"], v["line"]) for v in self.found["values"]]
+        self.assertEqual(values, [("global_store", 63), ("counter", 64)])
+        self.assertTrue(self.function("", "TEST_CASE")["macro"])  # a macro writes the function
+        self.assertFalse([f for f in self.found["functions"] if f["name"] == "global_store"])
+        self.assertEqual(self.function("RealStore", "RealStore")["end"], 86)  # the first #ifdef branch
+        self.assertEqual(self.function("", "after_branch")["end"], 91)  # read past the '{}' of the #else branch
+
+    def test_locals_of_a_body(self):
+        hidden = self.function("", "hidden")
+        self.assertEqual((hidden["internal"], hidden["space"]), (True, "(anonymous)"))
+        self.assertEqual(hidden["params"], [("a", "int")])  # 'std::true_type' alone names no parameter
+        self.assertEqual(  # 'ready && done(a)' tests and '{a * b, a}' is a list; a lambda's own variables count
+            [name for name, _ in hidden["locals"]], ["values", "lock", "v", "it", "check", "left", "info"]
+        )
+
+    def test_namespaces_usings_and_aliases(self):
+        self.assertEqual([(n["name"], n["line"], n["end"]) for n in self.found["namespaces"]],
+                         [("shop::detail", 6, 36), ("", 38, 49)])
+        self.assertEqual([(u["namespace"], u["space"]) for u in self.found["usings"]], [("std", "shop::detail")])
+        self.assertEqual([(t["name"], t["using"]) for t in self.found["typedefs"]], [("Count", True)])
+        self.assertEqual([name for name, _ in self.found["macro_calls"]], ["Q_OBJECT", "EXPORT_METHODS"])
+
+    def test_namespaces_and_classes_of_included_headers(self):
+        header = "namespace shop { namespace kit { struct Tool; } }\nnamespace robot { struct robot; }\n"
+        _, shared = lang_cfamily.shared_view(header, "cpp")
+        text = "void shop::kit::Tool::run() {}\nnamespace robot {\nvoid robot::move() {}\n}\n"
+        owners = [(f["owner"], f["kind"]) for f in lang_cfamily.scan(text, "cpp", shared)["functions"]]
+        self.assertEqual(owners, [("Tool", "method"), ("robot", "method")])  # robot::robot is a class in robot
+        alone = [(f["owner"], f["kind"]) for f in lang_cfamily.scan(text, "cpp")["functions"]]
+        self.assertEqual(alone[0], ("shop::kit::Tool", "method"))  # without the header shop and kit may be classes
+        self.assertEqual(lang_cfamily.shared_view(header, "c")[1], {})
+
+    def test_annotations_after_names_and_return_types_after_parameters(self):
+        text = (
+            "void DefaultFunc();\n"
+            "AtomicHook<void (*)()> hook(DefaultFunc);\n"
+            "absl::Mutex guard(absl::kConstInit);\n"
+            "template <typename T, size_t N>\n"
+            "auto ArraySizeHelper(const T (&array)[N]) -> char (&)[N];\n"
+            "auto twice(int n) -> decltype(n + n) { int doubled = n + n; return doubled; }\n"
+            "class Cache {\n"
+            " public:\n"
+            "  int Size() const ABSL_LOCKS_EXCLUDED(mu_);\n"
+            "  void Load(Order* order ABSL_ATTRIBUTE_UNUSED, int count) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_);\n"
+            " private:\n"
+            "  std::mutex mu_;\n"
+            "  int size_ ABSL_GUARDED_BY(mu_) = 0;\n"
+            "  std::string name_ ABSL_GUARDED_BY(mu_);\n"
+            "  const size_t LIMIT;\n"
+            "};\n"
+            "enum class LogSeverity : int;\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        functions = {f["name"]: f for f in found["functions"]}
+        self.assertEqual(list(functions), ["DefaultFunc", "ArraySizeHelper", "twice", "Size", "Load"])
+        self.assertEqual([v["name"] for v in found["values"]], ["hook", "guard"])  # DefaultFunc is handed to hook
+        self.assertEqual([name for name, _ in functions["ArraySizeHelper"]["params"]], ["array"])
+        self.assertEqual(functions["twice"]["locals"], [("doubled", 6)])
+        self.assertTrue(functions["Size"]["const"])
+        self.assertEqual(functions["Load"]["params"], [("order", "Order *"), ("count", "int")])
+        cache = next(t for t in found["types"] if t["name"] == "Cache")
+        self.assertEqual([name for name, _, _ in cache["fields"]], ["mu_", "size_", "name_", "LIMIT"])
+
+    def test_what_a_body_holds_besides_its_variables(self):
+        text = (
+            "auto make(HC handle) {\n"
+            "  class Impl final : public Destination {\n"
+            "   public:\n"
+            "    void Orphaned() override {}\n"
+            "    HC handle_;\n"
+            "  };\n"
+            "  alignas(16) static constexpr Node empty_node;\n"
+            "  static const Table table = {\n"
+            "      [](const Buffer& value) { auto* p = value.pointer; use(p); },\n"
+            "  };\n"
+            "  class Promise {\n"
+            "    int Poll() { auto ready = impl_(); return ready; }\n"
+            "  };\n"
+            "  return Impl();\n"
+            "}\n"
+            "void add(Data* data, size_t offset, void (Filter::Call::*)(int), void (Filter::Call::*done)(int));\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        make = next(f for f in found["functions"] if f["name"] == "make")
+        self.assertEqual(make["locals"], [("empty_node", 7), ("table", 8), ("p", 9)])  # not the members of Impl
+        add = next(f for f in found["functions"] if f["name"] == "add")
+        self.assertEqual([name for name, _ in add["params"]], ["data", "offset", "done"])
+
+    def test_friends_defaults_and_macros_above_blank_lines(self):
+        text = (
+            "namespace absl {\n"
+            "ABSL_NAMESPACE_BEGIN\n"
+            "\n"
+            "class once_flag;\n"
+            "class Mask {\n"
+            " private:\n"
+            "  friend bool operator==(const Mask& a, const Mask& b) { return a.bits_ == b.bits_; }\n"
+            "  Mask(Mask&& other) noexcept(\n"
+            "      std::is_nothrow_move_constructible<int>::value) = default;\n"
+            "};\n"
+            "}\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        self.assertEqual(found["values"], [])  # 'class once_flag;' declares a class
+        self.assertEqual(found["macro_calls"], [("ABSL_NAMESPACE_BEGIN", 2)])
+        equal = next(f for f in found["functions"] if f["name"] == "operator==")
+        self.assertEqual((equal["owner"], equal["friend"], equal["access"]), ("", True, None))
+        moved = next(f for f in found["functions"] if f["name"] == "Mask")
+        self.assertEqual((moved["special"], moved["end"]), ("default", 9))
+
+    def test_macros_that_give_types_constraints_and_definitions_of_members(self):
+        text = (
+            "class Image {\n"
+            "  const ElfW(Sym) *GetSym(const ElfW(Sym) *sym) const;\n"
+            "  const ElfW(Ehdr) *ehdr_;\n"
+            "  bool modified_ : 1 ABSL_GUARDED_BY(Guard());\n"
+            "  uint64_t capacity_ : sizeof(Capacity) * 8;\n"
+            "  std::pair<iterator, bool> insert(init_type&& value)\n"
+            "      ABSL_ATTRIBUTE_LIFETIME_BOUND requires(!Assignable<init_type>::value) {\n"
+            "    return emplace(std::move(value));\n"
+            "  }\n"
+            "};\n"
+            "template <typename T>\n"
+            "requires std::integral<T> && Small<T>\n"
+            "T twice(T n);\n"
+            "ABSL_CONST_INIT\n"
+            "std::atomic<const void *> Image::base_(\n"
+            "    debugging_internal::Image::kInvalidBase);\n"
+            "ABSL_CONST_INIT std::atomic<GetCpuFn> Image::getcpu_fn_(\n    &InitAndGetCPU);\n"
+            "std::vector<void*>* freelist ABSL_GUARDED_BY(Mutex())\n"
+            "    ABSL_PT_GUARDED_BY(Mutex()) = nullptr;\n"
+            "int read(Kind kind) {\n"
+            "  ElfW(auxv_t) aux;\n"
+            "  ABSL_ATTRIBUTE_UNUSED const size_t original = 0;\n"
+            "  [[maybe_unused]] const bool valid = true;\n"
+            "  switch (kind) {\n"
+            "    case Kind::kHeap:\n"
+            "      Pointer pointer = load();\n"
+            "  }\n"
+            "}\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        functions = {f["name"]: f for f in found["functions"]}
+        self.assertEqual(list(functions), ["GetSym", "insert", "twice", "read"])
+        self.assertEqual([name for name, _ in functions["GetSym"]["params"]], ["sym"])
+        self.assertEqual([name for name, _ in functions["insert"]["params"]], ["value"])
+        image = next(t for t in found["types"] if t["name"] == "Image")
+        self.assertEqual([name for name, _, _ in image["fields"]], ["ehdr_", "modified_", "capacity_"])
+        self.assertEqual([v["name"] for v in found["values"]], ["base_", "getcpu_fn_", "freelist"])
+        self.assertEqual([name for name, _ in functions["read"]["locals"]], ["aux", "original", "valid", "pointer"])
+
+    def test_nullability_lifetimes_and_annotations_on_the_next_line(self):
+        text = (
+            "class Quiet : public LogMessage {\n"
+            " public:\n"
+            "  Quiet(const char* absl_nonnull file, int line,\n"
+            "        const char* absl_nonnull failure_msg)\n"
+            "      ABSL_ATTRIBUTE_COLD;\n"
+            "  int size()\n"
+            "      const;\n"
+            "  template <typename T>\n"
+            "  Quiet& operator<< <const wchar_t*>(const wchar_t* absl_nullable const& v);\n"
+            "  void Flush(const char* absl_nonnull);\n"
+            "};\n"
+            "template <typename T>\n"
+            "AsText::AsText(T value ABSL_ATTRIBUTE_LIFETIME_BOUND, Field field ABSL_ATTRIBUTE_LIFETIME_BOUND) {}\n"
+            "void UpdateSites() ABSL_UNLOCK_FUNCTION(mutex)\n"
+            "    ABSL_LOCKS_EXCLUDED(SitesMutex()) {\n"
+            "  static absl::NoDestructor<absl::Mutex> sites_mutex ABSL_ACQUIRED_AFTER(\n"
+            "      mutex);\n"
+            "}\n"
+            "ABSL_CONST_INIT absl::base_internal::SpinLock mutex(\n"
+            "    absl::base_internal::SCHEDULE_KERNEL_ONLY);\n"
+            "template <typename Ptr>\n"
+            "using pointer_traits ABSL_DEPRECATE_AND_INLINE() = std::pointer_traits<Ptr>;\n"
+            "template <typename Tag, int period>\n"
+            "std::atomic<int> Sampler<Tag, period>::period_(period);\n"
+            "CHECK_ALIAS(1);\n"
+            "namespace absl {\n"
+            "ABSL_NAMESPACE_BEGIN\n"
+            "class Cord;\n"
+            "}\n"
+            "BENCHMARK_TEMPLATE(BM_Load, const char*)\n"
+            "    ->Arg(8);\n"
+            "struct Flat {\n"
+            "  template <typename T, typename = std::enable_if_t<std::is_enum<T>{} && !Small<T>{}>>\n"
+            "  Flat(T value);\n"
+            "  template <typename... Args>\n"
+            "  static Flat* New(size_t len, Args... args ABSL_ATTRIBUTE_UNUSED);\n"
+            "};\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        functions = [(f["owner"], f["name"], f["name_line"]) for f in found["functions"]]
+        self.assertEqual(functions, [("Quiet", "Quiet", 3), ("Quiet", "size", 6), ("Quiet", "operator<<", 9),
+                                     ("Quiet", "Flush", 10), ("AsText", "AsText", 13), ("", "UpdateSites", 14),
+                                     ("Flat", "Flat", 34), ("Flat", "New", 36)])
+        self.assertEqual([name for name, _ in found["functions"][0]["params"]], ["file", "line", "failure_msg"])
+        self.assertEqual(found["functions"][3]["params"], [])  # 'absl_nonnull' names no parameter
+        self.assertEqual(found["functions"][4]["params"], [("value", "T"), ("field", "Field")])
+        self.assertEqual(found["functions"][5]["locals"], [("sites_mutex", 16)])
+        # 'CHECK_ALIAS(1);' and 'BENCHMARK_TEMPLATE(...)->Arg(8);' call macros; 'class Cord;' below one declares a class
+        self.assertEqual([v["name"] for v in found["values"]], ["mutex", "period_"])
+        self.assertEqual(
+            found["macro_calls"], [("CHECK_ALIAS", 25), ("ABSL_NAMESPACE_BEGIN", 27), ("BENCHMARK_TEMPLATE", 30)]
+        )
+        self.assertEqual([t["name"] for t in found["typedefs"]], ["pointer_traits"])
+        # Flat is read past a value made among template arguments, 'is_enum<T>{}'; a pack's name stands before a macro
+        self.assertEqual([name for name, _ in found["functions"][7]["params"]], ["len", "args"])
+
+    def test_a_macro_after_a_type_alone_is_still_the_name(self):
+        text = (
+            "static const size_t MAX_SIZE = 4;\nstruct stat STAT_BUF;\nvoid run(PyObject UNUSED(args));\n"
+            "typedef ZPOS64_T (ZCALLBACK *tell_func)(voidpf stream);\ntypedef void (callback_fn)(void *data);\n"
+            "typedef void* alloc_func(alloc_t* alloc, size_t* actual_size);\n"
+            "struct EXPORT order;\n"
+            "int hash(int n) {\n    U32 const current = n;\n    UNUSED const size_t original = n;\n"
+            "    U32 const *at = &current;\n    return current;\n}\n"
+            "struct saver {\n    const struct LLM_KV kv;\n};\n"
+        )
+        found = lang_cfamily.scan(text, "c")
+        self.assertEqual([v["name"] for v in found["values"]], ["MAX_SIZE", "STAT_BUF"])
+        self.assertEqual([name for name, _ in found["functions"][0]["params"]], ["args"])
+        self.assertEqual([t["name"] for t in found["typedefs"]], ["tell_func", "callback_fn", "alloc_func"])
+        self.assertEqual([name for name, _ in found["functions"][1]["locals"]], ["current", "original", "at"])
+        # 'struct EXPORT order;' declares a type; with a qualifier, 'const struct LLM_KV kv;' declares kv
+        self.assertEqual(found["types"][-1]["fields"], [("kv", "const struct LLM_KV", 15)])
 
 
 def c_file_with_functions(count):

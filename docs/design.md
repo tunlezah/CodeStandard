@@ -147,6 +147,39 @@ macros of headers outside the repo, and which of two definitions of a macro the 
 which a bracket has no partner after all this is counted as unparsed. `tools/validate/check_structure.py c`
 compares the reading with libclang's.
 
+C++ is read by the same reader, with what C++ adds:
+
+- **Template brackets.** A `<` after a name opens a template's arguments when its `>` comes before
+  anything the arguments cannot hold: a `;`, a brace, a bracket that closes outside them, or a `&&` or
+  `||` between two comparisons. `std::map<int, std::vector<int>>` pairs; `a < b && c > d` compares. The
+  pair is then read as one bracket, so a comma inside it divides no parameters.
+- **Classes.** The body of a class, struct or union is read member by member. Data members are its
+  fields, with the access each one has; static members are listed apart. A method has its kind
+  (constructor, destructor, operator, conversion), `virtual`, `override`, `final`, `const`, `explicit`,
+  `friend` and a `= default`, `= delete` or `= 0`. A method defined outside its class takes its class
+  from its qualifier, `Store<T>::Shelf::load`, with the namespaces left out. A word in a qualifier is a
+  namespace when the file or a file it includes opens or uses a namespace of that name, and a class
+  otherwise. A friend is not a member and has no access.
+- **Namespaces.** Named, nested (`namespace a::b`), inline and unnamed ones; what stands in an unnamed
+  one is internal to its file. `using namespace` is recorded with where it stands, and `using Name =
+  type;` is a typedef.
+- **Macros.** A macro after a declarator annotates it: `int count_ ABSL_GUARDED_BY(mu_);` declares
+  `count_`, and `void load() const LOCKS_EXCLUDED(mu_);` declares `load`. A lower-case macro handed one
+  word before a declarator, `const ElfW(Sym) *symbol`, gives a type. A macro alone on its line in a class
+  (`Q_OBJECT`), or above a blank line (`ABSL_NAMESPACE_BEGIN`), stands alone. Below such a macro the
+  access of a class's members is `unknown`, because the macro may write a label of its own.
+- **Making a value is not declaring a function.** `Store store(4, "a");` and `Hook hook(on_load);`, where
+  `on_load` is a function or variable of the file, make variables. So does a qualified name declared
+  outside its class without a body, `std::atomic<int> Store::count_(0);`: C++ allows no other meaning.
+- **Bodies.** Locals are read in conditions (`if (auto *found = find(key))`), after labels and `case`
+  labels, and in the bodies of lambdas written in a declaration. A class defined in a body is not part
+  of it: its members are not the body's locals.
+
+What this does not know: the types of expressions, so `f(a)` at the top of a class is a method
+declaration when `a` may be a type; a word in a qualifier that no file in reach names as a namespace;
+and the members that a macro writes. `tools/validate/check_structure.py cpp` compares the reading with
+libclang's.
+
 The C measurer, `lang_c.py`, answers from this reading. It reads each file with the macros of the
 files it includes, so `LOCAL int f(void)` is static when a header in the repo defines `LOCAL`. A
 function in a `.c` file counts as documented when it has a comment at its definition or at its
