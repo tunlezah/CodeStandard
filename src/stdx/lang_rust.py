@@ -8,9 +8,9 @@ groups it is inside, which tells a method from a free function and test code fro
 import re
 
 from .inventory import file_role
-from .lang_common import coverage, tally
-from .lexing import code_tokens, line_of, line_starts, mask, tokens
-from .util import name_case
+from .lang_common import chunk_at, coverage, tally
+from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
+from .util import est_tokens, name_case
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
@@ -184,6 +184,9 @@ def scan(text):
       unsafe_blocks  [(line, says why)]
       test_spans     [(first line, last line)] of test modules and test functions
       starts         the first line of every item at the top level of the file
+      inner_starts   the first line of every item inside an impl, a trait or a module
+      header_end     the last line of the use declarations, external modules and crate attributes that
+                     open the file; 0 when it opens with something else
       balanced       False when a bracket is never closed or closes nothing: the file is not valid Rust
     """
     toks = code_tokens(text, "rust", CODE)
@@ -194,7 +197,9 @@ def scan(text):
     doc_rows, safety_rows = _comment_rows(text, starts)
     found = {key: [] for key in ("functions", "types", "values", "mods", "impls", "uses", "macros")}
     found.update(crate_attrs=[], unsafe_blocks=[], test_spans=[], starts=[], balanced=brackets == 2 * len(backward))
+    found.update(inner_starts=[], header_end=0)
     stack = []  # (kind, name, close index, is test)
+    header = {"open": True}  # until the first item that is not a use, an external module or a crate attribute
 
     def line(index):
         return line_of(starts, toks[min(index, len(toks) - 1)][1]) if toks else 1
@@ -245,6 +250,22 @@ def scan(text):
 
     def top_level():
         return not stack
+
+    def note_start(first, header_last=None):
+        """Record where an item begins: at the top level of the file, or inside an impl, a trait or a module.
+
+        header_last is the last token of an item that belongs to the file's header, which is the
+        run of use declarations, modules kept in other files and crate attributes at its top.
+        """
+        if stack:
+            if all(frame[0] in ("impl", "trait", "mod") for frame in stack):
+                found["inner_starts"].append(line(first))
+            return
+        found["starts"].append(line(first))
+        if header_last is None:
+            header["open"] = False
+        elif header["open"]:
+            found["header_end"] = line(header_last)
 
     def body_after(index):
         """Return the index of the '{' or ';' that follows an item's header starting at index."""
@@ -305,8 +326,7 @@ def scan(text):
                 "attributes": attributes,
             }
         )
-        if top_level():
-            found["starts"].append(line(first))
+        note_start(first)
         if is_test_attribute(attributes) and has_body:
             found["test_spans"].append((line(first), line(last)))
         if has_body:
@@ -344,8 +364,7 @@ def scan(text):
                 "test": in_test(),
             }
         )
-        if top_level():
-            found["starts"].append(line(first))
+        note_start(first)
         if kind == "trait" and token(end) == "{" and end in forward:
             stack.append(("trait", name, forward[end], False))
             return end + 1
@@ -382,8 +401,7 @@ def scan(text):
         found["impls"].append(
             {"target": _last_segment(type_part), "trait": _last_segment(trait_part, plain=True), "line": line(index)}
         )
-        if top_level():
-            found["starts"].append(line(first))
+        note_start(first)
         if token(end) == "{" and end in forward:
             stack.append(("impl", found["impls"][-1]["target"], forward[end], False))
         return end + 1
@@ -404,8 +422,7 @@ def scan(text):
                         "mutable": token(index + 1) == "mut",
                     }
                 )
-            if top_level():
-                found["starts"].append(line(first))
+            note_start(first)
         return index + 1
 
     index = 0
@@ -420,6 +437,8 @@ def scan(text):
         elif word == "#" and following == "!" and token(index + 2) == "[" and index + 2 in forward:
             if top_level():
                 found["crate_attrs"].append(join(toks[index + 3 : forward[index + 2]]))
+                if header["open"]:
+                    found["header_end"] = line(forward[index + 2])
             index = forward[index + 2] + 1
         elif word == "fn" and following is not None and (is_name(following) or following.startswith("r#")):
             index = read_function(index)
@@ -445,8 +464,7 @@ def scan(text):
                         "test": in_test(),
                     }
                 )
-                if top_level():
-                    found["starts"].append(line(first))
+                note_start(first)
             index += 2
         elif word == "impl" and before in ITEM_BEFORE and before not in (")", "const", "async", "extern", '"'):
             index = read_impl(index)
@@ -457,8 +475,7 @@ def scan(text):
             found["mods"].append(
                 {"name": following, "line": line(index + 1), "end": end, "inline": inline, "test": test}
             )
-            if top_level():
-                found["starts"].append(line(first))
+            note_start(first, None if inline else index + 2)
             if inline and index + 2 in forward:
                 stack.append(("mod", following, forward[index + 2], test))
                 if test:
@@ -468,16 +485,20 @@ def scan(text):
             end = index + 1
             while end < len(toks) and token(end) != ";":
                 end += 1
-            if top_level():
-                found["starts"].append(line(item_head(index)[3]))
+            note_start(item_head(index)[3], end)
             found["uses"] += [(path, line(index)) for path in use_paths(toks[index + 1 : end])]
+            index = end + 1
+        elif word == "extern" and following == "crate" and before in ITEM_BEFORE:
+            end = index + 2
+            while end < len(toks) and token(end) != ";":
+                end += 1
+            note_start(item_head(index)[3], end)
             index = end + 1
         elif word in ("const", "static") and before in ITEM_BEFORE and before not in ("const", "async"):
             index = read_value(index, word)
         elif word == "macro_rules" and following == "!" and is_name(token(index + 2) or ""):
             found["macros"].append((token(index + 2), line(index + 2)))
-            if top_level():
-                found["starts"].append(line(item_head(index)[3]))
+            note_start(item_head(index)[3])
             group = index + 3
             if group in forward:
                 stack.append(("macro", token(index + 2), forward[group], False))
@@ -734,3 +755,30 @@ def measure(text, path=""):
 def plain_file_name(path):
     """Return the path as it is: cargo gives no file-name ending a meaning that hides a team's choice."""
     return path
+
+
+def chunk(text, max_tokens):
+    """Split a large Rust file at its items.
+
+    Returns (header_end, spans). The header is the use declarations, external modules and crate
+    attributes that open the file, capped at 60 lines; it is shown again above every later chunk.
+    A chunk starts at an item's documentation comment or first attribute. An impl, trait or module
+    too large for one chunk is cut at the items inside it, so a chunk never starts inside a function
+    unless one function is larger than a chunk.
+    """
+    found, lines, code = scan(text), text.splitlines(), code_lines(text, "rust")
+
+    def with_comment(line):
+        """Return the first line of the comment block that sits directly above an item's first line."""
+        while line > 1 and lines[line - 2].strip() and not code[line - 2].strip():
+            line -= 1
+        return line
+
+    header_end = min(found["header_end"], 60)
+    tops = sorted({with_comment(line) for line in found["starts"]})
+    cuts = set(tops)
+    for index, first in enumerate(tops):
+        last = tops[index + 1] - 1 if index + 1 < len(tops) else len(lines)
+        if sum(est_tokens(row) for row in lines[first - 1 : last]) > max_tokens:
+            cuts.update(with_comment(line) for line in found["inner_starts"] if first < line <= last)
+    return header_end, chunk_at(lines, header_end, sorted(cuts), max_tokens)

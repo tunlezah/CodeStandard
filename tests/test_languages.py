@@ -1104,6 +1104,76 @@ class RustMeasureTest(Tmp):
         self.assertGreater(metrics["function_lines_median"], 0)
 
 
+def rust_file_with_functions(count, inside=""):
+    """Return a Rust file with a header and count documented functions of ten lines each.
+
+    inside, such as 'impl Store', puts the functions into one block of that kind.
+    """
+    header = "//! Steps.\n#![warn(missing_docs)]\n\nuse std::env;\nuse crate::model::{\n    Order,\n};\nmod wire;\n"
+    pad = "    " if inside else ""
+    body = "".join(
+        f"\n{pad}/// step_{i:02d} explains itself.\n{pad}#[inline]\n{pad}pub fn step_{i:02d}(n: usize) -> usize {{\n"
+        + f"{pad}    let n = n + env::args().count(); // {{\n" * 6
+        + f"{pad}    n\n{pad}}}\n"
+        for i in range(count)
+    )
+    return header + (f"\n{inside} {{{body}}}\n" if inside else body)
+
+
+class RustChunkTest(Tmp):
+    def test_a_large_file_is_cut_at_items_and_keeps_its_header(self):
+        text = rust_file_with_functions(12)
+        lines = text.splitlines()
+        header_end, spans = lang_rust.chunk(text, 150)
+        self.assertEqual(lines[header_end - 1], "mod wire;")  # crate attributes, uses and external modules
+        self.assertGreater(len(spans), 3)
+        self.assertEqual(spans[0][0], header_end + 1)
+        self.assertEqual(spans[-1][1], len(lines))
+        for (_, last), (first, _) in zip(spans, spans[1:]):
+            self.assertEqual(first, last + 1)  # nothing is left out and nothing is shown twice
+            self.assertRegex(lines[first - 1], r"^/// step_\d\d explains itself\.$")
+
+    def test_an_impl_larger_than_a_chunk_is_cut_at_its_methods(self):
+        for block in ("impl Store", "pub trait Steps", "mod steps"):
+            with self.subTest(block=block):
+                text = rust_file_with_functions(12, block)
+                lines = text.splitlines()
+                _, spans = lang_rust.chunk(text, 150)
+                self.assertGreater(len(spans), 3)
+                for first, _ in spans[2:]:
+                    self.assertRegex(lines[first - 1], r"^    /// step_\d\d explains itself\.$")
+
+    def test_an_impl_that_fits_is_not_cut(self):
+        second = rust_file_with_functions(3, "impl Other")
+        text = rust_file_with_functions(3, "impl Store") + second[second.index("\nimpl Other") :]
+        lines = text.splitlines()
+        _, spans = lang_rust.chunk(text, 500)  # either impl fits a chunk; the two together do not
+        self.assertEqual([lines[first - 1] for first, _ in spans[1:]], ["impl Other {"])
+
+    def test_the_header_ends_at_the_first_item_that_is_not_a_use(self):
+        text = "use a::b;\nextern crate alloc;\n\nconst N: usize = 1;\nuse c::d;\nfn run() {}\n"
+        self.assertEqual(lang_rust.scan(text)["header_end"], 2)
+        self.assertEqual(lang_rust.scan("fn run() {}\nuse a::b;\n")["header_end"], 0)
+
+    def test_one_function_larger_than_a_chunk_is_cut_by_lines(self):
+        text = "use a::b;\n\nfn huge() {\n" + "    println!();\n" * 400 + "}\n"
+        header_end, spans = lang_rust.chunk(text, 200)
+        self.assertEqual(header_end, 1)
+        self.assertGreater(len(spans), 2)
+        self.assertEqual((spans[0][0], spans[-1][1]), (2, len(text.splitlines())))
+
+    def test_the_pipeline_shows_later_chunks_with_the_header_and_answers_still_resolve(self):
+        files = {"src/big.rs": rust_file_with_functions(40, "impl Store")}
+        config = self.write_repo(files, "[call]\nmax_unit_tokens = 300\n")
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        units = [u for u in read_jsonl(work / "plan" / "units.jsonl") if u["path"] == "src/big.rs"]
+        self.assertGreater(len(units), 1)
+        later = [u for u in units if u["start"] > 9]
+        self.assertTrue(later and all(u["header_end"] == 8 for u in later))
+        self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"

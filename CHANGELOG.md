@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A large Rust file is cut into units at its items, each chunk starting at an item's documentation comment or
+  first attribute, with the file's `use` declarations, external modules and crate attributes shown again above
+  every later chunk. An `impl`, trait or module too large for one chunk is cut at the items inside it. On the
+  test corpus 19 of 1,130 later chunks start inside a function, each in a function larger than a chunk; cut by
+  line count it was 306 of 1,082.
 - Rust is measured by script: function, variable, type and constant naming (NAM-01 to NAM-04), doc comment
   coverage of public functions and of the methods of public traits (DOC-01), function length, and an outline
   of modules, traits, types, trait implementations and functions for the architecture lens, with the modules
