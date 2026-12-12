@@ -211,21 +211,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** product, governance
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P4] CI job that checks a repo against the agreed standard,"**Status.** Partly done: `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. Open: a CI example.
-
-**Priority:** 4
-
-**Why.** Once a standard is approved, new code should be checked against the script-measured rules.
-
-**Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs
-
-**Do.** Add 'stdx conform --standard tallies.json --repo PATH' that runs stage 2 on one repo and reports files that break script-measured consensus rules. Exit non-zero above a configurable count.
-
-**Done when.** Test runs it on the demo's gamma repo and gets the NAM-01 files.
-
-**Suggested labels:** product, ci
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P4] Import graph for languages other than Python,"**Status.** Partly done: Go packages, resolved through `go.mod`; Rust module files; C and C++ modules, a source file with its headers, from `#include`. Open: Java, JavaScript and TypeScript.
 
 **Priority:** 4

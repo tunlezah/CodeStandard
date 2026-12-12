@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `docs/offline-setup.md` shows how to run `stdx conform` on each merge request: what the CI image holds,
+  the GitLab job, and what a failing job prints. A test runs the job's command as written and compares its
+  output with the one the document shows.
 - stdx numbers source lines as compilers, editors and Python's `ast` do: a line ends only at `\n`, `\r\n`
   or `\r`. It split lines with `str.splitlines()`, which also breaks at a form feed, a vertical tab,
   `\x1c` to `\x1e`, `\x85` and the Unicode line and paragraph separators, so in a file holding one of
