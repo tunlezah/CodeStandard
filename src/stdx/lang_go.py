@@ -7,7 +7,32 @@ stdx.lexing leaves once comments and literals are set aside.
 
 import re
 
-from .lexing import code_tokens, comments, line_of, line_starts, skip_group
+from .lang_common import chunk_at, coverage, tally
+from .lexing import code_tokens, comments, line_of, line_starts, mask, skip_group
+
+# question ids this module answers without a model
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+# questions Go itself settles: they are not asked, and no practice is reported for them
+DECIDED = {
+    "TYP-01": "Go is statically typed: every parameter and result has a declared type.",
+    "TST-01": "Go builds a package's tests from the _test.go files in the package's own directory.",
+    "DEP-05": "go.mod records one exact version for every module it requires.",
+    "NAM-08": "A Go name is exported when it starts with a capital letter; there is no other marker.",
+    "STR-02": "Go has no inheritance; types are built by embedding.",
+    "ERR-08": "Go has no assert statement.",
+}
+# file-name endings the go tool gives a meaning to; they say nothing about how the team names files
+FORCED_ENDINGS = re.compile(
+    r"(_test)?(_(aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|wasip1"
+    r"|windows|unix|386|amd64|arm|arm64|loong64|mips|mips64|mips64le|mipsle|ppc64|ppc64le|riscv64|s390x|wasm))*"
+    r"(_test)?\Z"
+)
+# functions the testing package finds by name, so the name follows its rule and not the team's
+TEST_FUNCTION = re.compile(r"(Test|Benchmark|Example|Fuzz)(?![a-z])")
+# where one word ends and the next begins inside a MixedCaps name: serveOne, HTTPServer, sha256Sum
+WORD_BREAK = re.compile(r"[a-z0-9][A-Z]|[A-Z][A-Z][a-z]")
+SHORT_DECLARATION = re.compile(r"(?<![\w.\])])((?:[^\W\d]\w*\s*,\s*)*[^\W\d]\w*)\s*:=")
+VAR_DECLARATION = re.compile(r"\bvar\s+((?:[^\W\d]\w*\s*,\s*)*[^\W\d]\w*)")
 
 CODE = re.compile(r"[^\W\d]\w*|\d[\w.]*|:=|\.\.\.|<-|\n|[^\s\w]")
 WORD = re.compile(r"[^\W\d]\w*\Z")
@@ -316,3 +341,90 @@ def doc_lines(text):
         if prose:
             docs[last + 1] = "\n".join(prose)
     return docs
+
+
+def name_style(name):
+    """Classify a Go name: mixed_caps, snake_case, upper_snake, other, or neutral for a single word.
+
+    MixedCaps covers both userID and UserID: in Go the first letter says whether the name is
+    exported, so it is not a choice of style. A single word (conn, Server, URL) is neutral: it
+    reads the same under every convention.
+    """
+    bare = name.strip("_")
+    if "_" in bare:
+        return "snake_case" if bare.islower() else "upper_snake" if bare.isupper() else "other"
+    return "mixed_caps" if WORD_BREAK.search(bare) else "neutral"
+
+
+def local_names(code, function, starts):
+    """Yield (name, line) for the parameters, named results and local variables of one function."""
+    for name, _ in function["params"] + function["results"]:
+        if name:
+            yield name, function["line"]
+    if function["body"]:
+        first, last = function["body"]
+        for pattern in (SHORT_DECLARATION, VAR_DECLARATION):
+            for match in pattern.finditer(code, first, last):
+                for name in match.group(1).replace(" ", "").split(","):
+                    yield name.strip(), line_of(starts, match.start(1))
+
+
+def measure(text, path=""):
+    """Measure one Go file. Returns a dict with:
+
+      answers         [(question id, option, line, anchor)]
+      function_lines  the length in lines of every function that has a body
+      symbols         one line per declaration, for the repo outline
+      imports         the import paths
+    """
+    found, code, starts = scan(text), mask(text, "go"), line_starts(text)
+    is_test = path.endswith("_test.go")
+    see, answers = tally()
+    judged = [f for f in found["functions"] if not (is_test and TEST_FUNCTION.match(f["name"]))]
+    for function in judged:
+        style = name_style(function["name"])
+        if style != "neutral":
+            option = {"mixed_caps": "camelCase", "snake_case": "snake_case"}.get(style, "other")
+            see("NAM-01", option, function["line"], function["name"])
+    for function in found["functions"]:
+        for name, line in local_names(code, function, starts):
+            style = name_style(name)
+            if len(name) > 1 and style != "neutral":
+                option = {"mixed_caps": "camelCase", "snake_case": "snake_case"}.get(style, "other")
+                see("NAM-02", option, line, name)
+    for kind in found["types"]:
+        style = name_style(kind["name"])
+        if style != "neutral":
+            option = {"mixed_caps": "PascalCase", "snake_case": "snake_case"}.get(style, "other")
+            see("NAM-03", option, kind["line"], kind["name"])
+    for value in found["values"]:
+        if value["kind"] == "const" and value["name"] != "_":
+            style = name_style(value["name"])
+            if style != "neutral":
+                option = {"upper_snake": "UPPER_SNAKE", "mixed_caps": "same_as_variables"}.get(style, "other")
+                see("NAM-04", option, value["line"], value["name"])
+    public = [(f["line"], f["name"]) for f in judged if f["exported"]]
+    documented = [item for item in public if item[0] in found["docs"]]
+    return {
+        "answers": answers() + coverage("DOC-01", public, documented),
+        "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
+        "symbols": outline_symbols(found),
+        "imports": [entry["path"] for entry in found["imports"]],
+    }
+
+
+def outline_symbols(found):
+    """Return one short line per type and function, for the repo outline the architecture lens reads."""
+    symbols = [f"type {kind['name']} {kind['kind']}" for kind in found["types"] if kind["kind"] != "other"]
+    for function in found["functions"]:
+        receiver = f"({function['receiver']}) " if function["receiver"] else ""
+        params = ", ".join(name or kind for name, kind in function["params"])
+        symbols.append(f"func {receiver}{function['name']}({params})")
+    return symbols
+
+
+def plain_file_name(path):
+    """Return the path without the endings the go tool reads, such as _test and _linux_amd64."""
+    folder, _, name = path.rpartition("/")
+    stem, dot, extension = name.partition(".")
+    return f"{folder}/{FORCED_ENDINGS.sub('', stem)}{dot}{extension}".lstrip("/")

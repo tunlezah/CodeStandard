@@ -6,8 +6,8 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
-from .lang_c import MEASURED as C_MEASURED, measure_c
-from .lang_python import import_graph, measure_python
+from .lang_python import import_graph
+from .languages import decided, measure, measured, plain_file_name
 from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
 
 # questions answered by script for every language
@@ -149,30 +149,27 @@ def measure_repo(ctx, inv):
         agg["lengths"].update(one["lengths"])
         if one["indent"]:
             agg["indent"][one["indent"]] += 1
-        option = file_name_answer(f["path"])
-        if option:
+        settled = decided(f["lang"])
+        option = file_name_answer(plain_file_name(f["lang"], f["path"]))
+        if option and "NAM-05" not in settled:
             answer(f, "NAM-05", option, 0, "")
-        if f["role"] == "test":
+        if f["role"] == "test" and "TST-01" not in settled:
             answer(f, "TST-01", test_location_answer(f["path"], src_dirs), 0, "")
+        reading = measure(f["lang"], text, f["path"])
+        if reading is None:
+            agg["unparsed"] += 1
+            continue
+        if reading:
+            for qid, opt, line, anchor in reading["answers"]:
+                answer(f, qid, opt, line, anchor)
+            agg["function_lines"] += reading["function_lines"]
+        if reading and (reading["symbols"] or reading["imports"]):
+            symbols[f["path"]], imports[f["path"]] = reading["symbols"], reading["imports"]
+        else:  # no reader for this language, or one that does not list declarations: fall back to line patterns
+            symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
+            imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
         if f["lang"] == "python":
-            measured = measure_python(text)
-            if measured is None:
-                agg["unparsed"] += 1
-                continue
-            for qid, opt, line, anchor in measured["answers"]:
-                answer(f, qid, opt, line, anchor)
-            agg["function_lines"] += measured["function_lines"]
-            symbols[f["path"]], imports[f["path"]] = measured["symbols"], measured["imports"]
-            py_imports[f["path"]] = measured["imports"]
-        elif f["lang"] in ("c", "cpp"):
-            measured = measure_c(text)
-            for qid, opt, line, anchor in measured["answers"]:
-                answer(f, qid, opt, line, anchor)
-            symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
-            imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
-        else:
-            symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
-            imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
+            py_imports[f["path"]] = reading["imports"]
 
     if any(f["lang"] == "python" for f in code):
         pseudo = {"path": "", "lang": "python", "role": "src"}
@@ -241,11 +238,12 @@ def run_measure(ctx, only_repo=None):
 
 
 def is_script_measured(question, lang):
-    """True when stage 2 answers this question for this language, so no model call is needed."""
+    """True when no model call is needed for this question in this language.
+
+    Either stage 2 answers it, or the language itself settles it and there is no practice to find.
+    """
+    if question["id"] in decided(lang):
+        return True
     if question["source"] != "script":
         return False
-    from .lang_python import MEASURED as python_measured
-
-    return question["id"] in MEASURED_ALL or (
-        lang == "python" and question["id"] in python_measured
-    ) or (lang in ("c", "cpp") and question["id"] in C_MEASURED)
+    return question["id"] in MEASURED_ALL or question["id"] in measured(lang)

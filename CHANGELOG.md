@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Go is measured by script: function, variable, type and constant naming (NAM-01 to NAM-04), doc comment
+  coverage of exported functions (DOC-01), function length, and a full outline of types and functions for the
+  architecture lens. Before, the model was asked all of these and the outline missed every method.
+- A language reader can declare questions the language itself settles. They are not asked, get no answer, and
+  are listed in Appendix A with the reason. For Go: type annotations, test location, version pinning,
+  private-member marking, inheritance depth and assertions. Go file names are judged without the endings
+  the go tool reads (`_test`, `_linux_amd64`), and names by their word breaks, not their first letter.
 - Added `stdx.lang_go`, which reads a Go file's declarations: package, imports, functions and methods with
   receivers, parameters, results and line spans, types with fields and methods, constants, variables and
   documentation comments. `tools/validate/check_structure.py go` compares it with `go/parser`; on 1,658 files

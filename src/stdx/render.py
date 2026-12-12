@@ -14,6 +14,7 @@ from . import __version__
 from .avoid import decided_avoid
 from .config import LENS_NAMES
 from .inventory import in_scope, load_inventories
+from .languages import decided as decided_by_language
 from .tally import decided_tallies, deviation_rows, load_decisions, rule_items, write_deviations
 from .util import (
     md_cell,
@@ -134,6 +135,30 @@ def _rule_block(item, text, cfg, multi_lang):
             delimiter = code_fence(snippet)
             lines += ["", f"{delimiter}{fence}", snippet, delimiter]
     return lines + [""]
+
+
+def settled_by_language(ctx, languages):
+    """Return the lines of the table of questions a language leaves no choice on, or [] when there are none."""
+    asked = {q["id"]: q for q in ctx.questions if q["lens"] in ctx.cfg["lenses"]}
+    rows = [
+        f"| {lang} | {qid} {md_cell(asked[qid]['question'])} | {md_cell(why)} |"
+        for lang in sorted(languages)
+        for qid, why in sorted(decided_by_language(lang).items())
+        if qid in asked
+    ]
+    if not rows:
+        return []
+    return [
+        "",
+        "### Questions a language settles",
+        "",
+        "These questions are not asked about the language named, and no practice is reported for them: the "
+        "language leaves no choice, so the code says nothing about the team.",
+        "",
+        "| Language | Question | Why there is no choice |",
+        "| --- | --- | --- |",
+        *rows,
+    ]
 
 
 def render_standard(ctx):
@@ -354,6 +379,7 @@ def render_standard(ctx):
         f"{sum(1 for f in in_scope(inv) if f['lang'] != 'doc')} | {sampled[inv['repo']]} |"
         for inv in inventories
     ]
+    out += settled_by_language(ctx, code_langs)
     out += ["", "## Appendix B. Not enough evidence", ""]
     thin = [
         f"{qid} ({lang}): {e['question']} — {e['files_with_evidence']} of {e.get('files_asked', 0)} asked files "

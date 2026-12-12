@@ -86,12 +86,21 @@ and avoid-pattern hits in them are counted separately.
 | NAM-05 file-name case, TST-01 test location | all | from paths |
 | NAM-01 to NAM-04 naming case | Python | `ast` |
 | NAM-01, NAM-03, NAM-04 naming case | C and C++ | Conservative regex for function names, type declarations and `#define` names |
+| NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | Go | `lang_go.py`: declarations read from the tokens of `lexing.py`, checked against `go/parser` |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
 | DEP-05 version pinning | Python | `requirements*.txt` at the repo root |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
+| Function length | Go | `lang_go.py` |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.
+
+Some questions have no answer in some languages, because the language leaves no choice: Go code cannot
+omit its types, keep its tests in another tree or mark a name private with an underscore. Each language
+reader lists these as `DECIDED`, with the reason. Such a question is not asked of the model, gets no
+script answer, and is listed in Appendix A of the standard. For Go, names are judged by their word
+breaks, not their first letter, which only says whether the name is exported; and file-name endings
+the go tool reads, such as `_test` and `_linux_amd64`, are set aside before a file name is judged.
 C/C++ local-variable naming (NAM-02) and all other language packs remain unmeasured until validated.
 
 ## Finding what the team avoids

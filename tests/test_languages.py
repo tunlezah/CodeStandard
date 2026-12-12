@@ -413,6 +413,97 @@ class GoScanTest(unittest.TestCase):
         self.assertNotIn(66, docs)
 
 
+NAMES_GO = """package store
+
+const MaxOpenConns, default_timeout, RETRY_LIMIT = 8, 30, 3
+
+type recordSet struct{}
+type Row_Buffer struct{}
+
+// LoadRecords reads all records.
+func LoadRecords(dbPath string, maxRows int) (rowCount int, err error) {
+	firstRow, second_row := 1, 2
+	var lastSeen, x int
+	for rowIndex := range maxRows {
+		_ = rowIndex + firstRow + second_row + lastSeen + x
+	}
+	return 0, nil
+}
+
+func save_records() {}
+
+func (r *recordSet) Close() error { return nil }
+
+func SaveAll() {}
+"""
+
+
+class GoMeasureTest(Tmp):
+    def options(self, text, path="store.go"):
+        found = {}
+        for qid, option, line, anchor in lang_go.measure(text, path)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def test_names_are_judged_by_their_word_breaks_not_their_first_letter(self):
+        found = self.options(NAMES_GO)
+        # LoadRecords and SaveAll are MixedCaps whatever their first letter; Close is one word and says nothing
+        self.assertEqual(found["NAM-01"], {"camelCase": (9, "LoadRecords"), "snake_case": (18, "save_records")})
+        self.assertEqual(set(found["NAM-02"]), {"camelCase", "snake_case"})
+        self.assertEqual(found["NAM-02"]["snake_case"], (10, "second_row"))
+        self.assertEqual(found["NAM-03"], {"PascalCase": (5, "recordSet"), "other": (6, "Row_Buffer")})
+        self.assertEqual(
+            found["NAM-04"],
+            {
+                "same_as_variables": (3, "MaxOpenConns"),
+                "other": (3, "default_timeout"),
+                "UPPER_SNAKE": (3, "RETRY_LIMIT"),
+            },
+        )
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        lines = NAMES_GO.splitlines()
+        for qid, option, line, anchor in lang_go.measure(NAMES_GO, "store.go")["answers"]:
+            if line:
+                self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_documentation_is_counted_over_exported_functions(self):
+        self.assertEqual(self.options(NAMES_GO)["DOC-01"], {"some": (9, "LoadRecords")})
+        documented = "package a\n\n// Run runs.\nfunc Run() {}\n\nfunc helper() {}\n"
+        self.assertEqual(self.options(documented)["DOC-01"], {"all_or_nearly_all": (4, "Run")})
+        self.assertEqual(self.options("package a\n\nfunc Run() {}\n")["DOC-01"], {"none": (0, "")})
+        self.assertNotIn("DOC-01", self.options("package a\n\nfunc helper() {}\n"))
+
+    def test_names_the_testing_package_requires_are_not_the_teams_choice(self):
+        test_file = "package a\n\nfunc TestLoad_EmptyFile(t *testing.T) {}\nfunc ExampleServer_Close() {}\n"
+        self.assertNotIn("NAM-01", self.options(test_file, "load_test.go"))
+        self.assertNotIn("DOC-01", self.options(test_file, "load_test.go"))
+        self.assertEqual(lang_go.plain_file_name("net/sock_linux_amd64_test.go"), "net/sock.go")
+        self.assertEqual(lang_go.plain_file_name("http_client_test.go"), "http_client.go")
+
+    def test_function_lengths_symbols_and_imports(self):
+        measured = lang_go.measure(SERVER_GO, "server.go")
+        self.assertEqual(measured["function_lines"], [4, 7, 1, 4, 3])
+        self.assertIn("func (Server) serveOne(ctx, c, retries, limit)", measured["symbols"])
+        self.assertIn("type Handler interface", measured["symbols"])
+        self.assertEqual(measured["imports"][:3], ["context", "fmt", "strings"])
+
+    def test_a_go_repo_is_measured_by_script_and_the_language_settles_what_it_settles(self):
+        files = {"store/store.go": NAMES_GO, "store/store_linux_test.go": "package store\n", "server.go": SERVER_GO}
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        script = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["lang"] == "go"]
+        self.assertEqual({a["qid"] for a in script}, {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"})
+        asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "go" for q in call["qids"]}
+        self.assertFalse(asked & {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "TYP-01", "TST-01", "DEP-05"})
+        self.assertTrue(asked)  # the questions that need reading are still put to the model
+        standard = (work / "out" / "CODING_STANDARD.md").read_text()
+        self.assertIn("### Questions a language settles", standard)
+        self.assertIn("| go | TYP-01 How much of the code has type annotations? | Go is statically typed", standard)
+        self.assertIn("| go | TST-01 Where do tests live? |", standard)
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"
