@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import cargo, lang_c, lang_cfamily, lang_go, lang_rust, pack_rust
+from stdx import cargo, cbuild, lang_c, lang_cfamily, lang_cpp, lang_go, lang_rust, pack_rust
 from stdx.cli import main
 from stdx.inventory import header_language
-from stdx.languages import masked_lines
+from stdx.languages import masked_lines, repo_answers
 from stdx.lexing import code_lines, comments, mask, tokens
 from stdx.util import read_json, read_jsonl, read_text
 
@@ -2762,6 +2762,256 @@ class CMeasureTest(Tmp):
         self.assertIn("| c | STR-02 How deep is inheritance? | C has no inheritance. |", standard)
         outline = (work / "plan" / "outline" / "a.txt").read_text()
         self.assertIn("static helper_value(rawValue)", outline)
+
+
+STORE_CMAKE = """cmake_minimum_required(VERSION 3.24)
+project(Store C)
+set(ZLIB_TAG v1.3.1)
+set(JSONC_TAG "" CACHE STRING "tag of json-c, given when the build is configured")
+include(FetchContent)
+FetchContent_Declare(
+  zlib
+  GIT_REPOSITORY https://github.com/madler/zlib.git
+  GIT_TAG ${ZLIB_TAG})
+FetchContent_Declare(cjson URL https://example.com/cjson/archive/master.zip)
+FetchContent_Declare(sqlite URL https://example.com/sqlite-3450000.tar.gz URL_HASH SHA256=0123abcd)
+FetchContent_Declare(jsonc GIT_REPOSITORY https://example.com/json-c.git GIT_TAG ${JSONC_TAG})
+CPMAddPackage("gh:fmtlib/fmt#10.2.1")
+find_package(Threads REQUIRED)
+find_package(OpenSSL 3.0 REQUIRED)
+find_package(store CONFIG)
+pkg_check_modules(UV REQUIRED IMPORTED_TARGET libuv>=1.40 libcurl)
+# FetchContent_Declare(commented GIT_REPOSITORY https://example.com/c.git GIT_TAG main)
+#[[ find_package(Hidden) ]]
+"""
+STORE_MESON = """project('store', 'c')
+glib_req = '>= 2.80.0'
+glib_dep = dependency('glib-2.0', version: glib_req)
+ffi_dep = dependency('libffi', version: ['>=3.0', '<4'])
+z_dep = dependency('zlib', version: '1.3.1')
+cairo_dep = dependency('cairo', required: false)  # dependency('commented')
+thread_dep = dependency('threads')
+py_dep = python.dependency()
+store_dep = declare_dependency(link_with: store_lib)
+"""
+STORE_WRAPS = {
+    "subprojects/zlib.wrap": "[wrap-file]\ndirectory = zlib-1.3.1\nsource_url = https://example.com/zlib-1.3.1.tar.gz\n"
+    "source_hash = 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23\n\n[provide]\nzlib = zlib_dep\n",
+    "subprojects/glib.wrap": "[wrap-git]\ndirectory=glib\nurl=https://example.com/glib.git\nrevision=main\ndepth=1\n",
+    "subprojects/libffi.wrap": "[wrap-git]\nurl=https://example.com/libffi.git\n"
+    "revision=22811c3f0e69908894d2bd724f572b32667f2141\n",
+    "subprojects/cairo.wrap": "[wrap-redirect]\nfilename = glib/subprojects/cairo.wrap\n",
+}
+STORE_CONANFILE_PY = """from conan import ConanFile
+
+
+class Store(ConanFile):
+    requires = "zlib/1.3.1", "openssl/[>=3 <4]"
+
+    def requirements(self):
+        self.requires("fmt/10.2.1")
+        self.requires(f"boost/{self.version}")
+        self.tool_requires("cmake/[>=3.25]")
+        raise SystemExit("never run")
+"""
+STORE_VCPKG = """{
+  "name": "store",
+  "builtin-baseline": "0123456789abcdef0123456789abcdef01234567",
+  "dependencies": [
+    "zlib",
+    { "name": "fmt", "version>=": "10.1.0" },
+    "sqlite3"
+  ],
+  "overrides": [
+    { "name": "sqlite3", "version": "3.45.0" }
+  ]
+}
+"""
+STORE_WORKSPACE = """load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+http_archive(
+    name = "sqlite",
+    urls = ["https://example.com/sqlite-3450000.tar.gz"],
+    sha256 = "0123abcd",
+)
+git_repository(name = "cjson", remote = "https://example.com/cjson.git", branch = "master")
+git_repository(name = "yaml", remote = "https://example.com/yaml.git", tag = "0.2.5")
+"""
+STORE_MODULE_BAZEL = """module(name = "store", version = "1.0")
+bazel_dep(name = "zlib", version = "1.3.1")
+bazel_dep(name = "fmt", version = "")
+bazel_dep(name = "local", version = "0.1")
+local_path_override(module_name = "local", path = "../local")
+"""
+STORE_CONFIGURE = """AC_INIT([store], [1.0])
+GLIB_REQUIRED=2.40.0
+PKG_CHECK_MODULES([GLIB], [glib-2.0 >= $GLIB_REQUIRED gio-2.0])
+PKG_CHECK_MODULES([SSL], [openssl = 3.0.13])
+PKG_CHECK_EXISTS([libuv >= $UNKNOWN], [have_uv=yes])
+"""
+
+
+class CBuildTest(Tmp):
+    def pins(self, files, paths=("src/store.c",)):
+        """Write a repo with the given files and return its DEP-05 answers, checking each anchor is on its line."""
+        self.write_repo({"src/store.c": STORE_C, "src/store.h": STORE_H, **files})
+        answers = lang_c.repo_answers(self.tmp / "repo", list(paths))
+        for path, _, _, line, anchor in answers:
+            self.assertIn(anchor, (self.tmp / "repo" / path).read_text().splitlines()[line - 1])
+        return sorted(answers)
+
+    def test_how_one_reference_pins(self):
+        self.assertEqual(cbuild.git_ref("v1.3.1"), "exact")
+        self.assertEqual(cbuild.git_ref("53e6bc978d5011f22d0a27cca49a94b19816ca7d"), "exact")
+        self.assertEqual(cbuild.git_ref("refs/tags/release-2.0"), "exact")
+        for branch in ("main", "meson", "HEAD", "", "1.x", "v2-stable", "refs/heads/v1.0", "release-1.2-branch"):
+            self.assertEqual(cbuild.git_ref(branch), "unpinned", branch)
+        self.assertEqual(cbuild.url_pin("https://example.com/zlib-1.3.1.tar.gz"), "exact")
+        self.assertEqual(cbuild.url_pin("https://github.com/a/b/archive/refs/heads/main.zip"), "unpinned")
+        self.assertEqual(cbuild.url_pin("https://github.com/a/b/releases/latest/download/b.tar.gz"), "unpinned")
+        # a digit in the host names no version
+        self.assertEqual(cbuild.url_pin("https://s3.example.com/b.tar.gz"), "unpinned")
+        self.assertEqual(cbuild.cpm_uri("gh:nlohmann/json@3.11.3"), "exact")
+        self.assertEqual(cbuild.cpm_uri("gh:fmtlib/fmt#master"), "unpinned")
+        self.assertEqual(cbuild.constraints_pin(["1.3.1"]), "exact")
+        self.assertEqual(cbuild.constraints_pin(["==1.3.1"]), "exact")
+        self.assertEqual(cbuild.constraints_pin([">=3.0", "<4"]), "range")
+        self.assertEqual(cbuild.constraints_pin([]), "unpinned")
+        self.assertEqual(cbuild.conan_reference("zlib/1.3.1@user/stable#a1b2"), "exact")
+        self.assertEqual(cbuild.conan_reference("fmt/[~10]"), "range")
+        self.assertIsNone(cbuild.conan_reference("CMakeDeps"))
+
+    def test_cmake_declarations_are_read_with_their_variables(self):
+        commands = cbuild.cmake_commands(STORE_CMAKE)
+        pins = cbuild.cmake_pins(commands, cbuild.cmake_variables(commands), {"store"})
+        self.assertEqual(
+            pins,
+            [
+                ("exact", 7, "zlib"),  # the tag comes from ZLIB_TAG
+                ("unpinned", 10, "cjson"),  # an archive of the master branch
+                ("exact", 11, "sqlite"),  # the download is checked against a hash
+                # json-c's tag is left empty for the builder to give, Threads is the toolchain's,
+                # and store is the project itself: none of them says a version
+                ("exact", 13, "gh:fmtlib/fmt#10.2.1"),
+                ("range", 15, "OpenSSL"),
+                ("range", 17, "libuv"),
+                ("unpinned", 17, "libcurl"),
+            ],
+        )
+        self.assertEqual(self.pins({"CMakeLists.txt": STORE_CMAKE}), [
+            ("CMakeLists.txt", "DEP-05", "exact", 7, "zlib"),
+            ("CMakeLists.txt", "DEP-05", "range", 15, "OpenSSL"),
+            ("CMakeLists.txt", "DEP-05", "unpinned", 10, "cjson"),
+        ])
+
+    def test_a_cmake_variable_set_two_ways_says_nothing(self):
+        text = (
+            'set(TAG v1.0)\nif(NEW)\n  set(TAG v2.0)\nendif()\nset(LIST a b)\nset(ONE "${BASE}-1.0")\nset(BASE v3)\n'
+            "FetchContent_Declare(a GIT_REPOSITORY https://example.com/a.git GIT_TAG ${TAG})\n"
+            "FetchContent_Declare(b GIT_REPOSITORY https://example.com/b.git GIT_TAG ${LIST})\n"
+            "FetchContent_Declare(c GIT_REPOSITORY https://example.com/c.git GIT_TAG ${ONE})\n"
+            "FetchContent_Declare(d GIT_REPOSITORY https://example.com/d.git GIT_TAG $ENV{D_TAG})\n"
+            "FetchContent_Declare(e GIT_REPOSITORY https://example.com/e.git)\n"
+            "FetchContent_Declare(f ${F_ARGUMENTS})\n"
+        )
+        commands = cbuild.cmake_commands(text)
+        variables = cbuild.cmake_variables(commands)
+        self.assertEqual(variables, {"ONE": "${BASE}-1.0", "BASE": "v3"})
+        # c's tag is known through two variables; e follows its default branch
+        self.assertEqual(cbuild.cmake_pins(commands, variables, set()), [("exact", 10, "c"), ("unpinned", 12, "e")])
+
+    def test_meson_dependencies_and_wraps(self):
+        answers = self.pins({"meson.build": STORE_MESON, **STORE_WRAPS})
+        self.assertEqual(
+            answers,
+            [
+                ("meson.build", "DEP-05", "exact", 5, "zlib"),
+                ("meson.build", "DEP-05", "range", 3, "glib-2.0"),  # the version comes from glib_req
+                ("meson.build", "DEP-05", "unpinned", 6, "cairo"),
+                ("subprojects/glib.wrap", "DEP-05", "unpinned", 4, "main"),
+                ("subprojects/libffi.wrap", "DEP-05", "exact", 3, "22811c3f0e69908894d2bd724f572b32667f2141"),
+                ("subprojects/zlib.wrap", "DEP-05", "exact", 4, "source_hash"),
+            ],
+        )
+        # threads is the toolchain's, python.dependency() is a method and declare_dependency() names the
+        # project's own library: four dependencies are pinned in meson.build, two of them by range
+        pins = cbuild.meson_pins(STORE_MESON, cbuild.meson_variables([STORE_MESON]))
+        self.assertEqual([pin[2] for pin in pins], ["glib-2.0", "libffi", "zlib", "cairo"])
+
+    def test_conan_vcpkg_bazel_autoconf_and_submodules(self):
+        conan_text = (
+            "[requires]\nzlib/1.3.1\nfmt/[>=10 <11]\n\n[generators]\nCMakeDeps\n\n[tool_requires]\ncmake/3.27.0\n"
+        )
+        self.assertEqual(cbuild.conan_text_pins(conan_text), [("exact", 2, "zlib"), ("range", 3, "fmt"),
+                                                              ("exact", 9, "cmake")])
+        # read as a syntax tree, never run; the f-string's version is not known
+        self.assertEqual(cbuild.conan_python_pins(STORE_CONANFILE_PY), [
+            ("exact", 5, "zlib"), ("range", 5, "openssl"), ("exact", 8, "fmt"), ("range", 10, "cmake"),
+        ])
+        self.assertEqual(cbuild.conan_python_pins("def broken(:\n"), [])
+        self.assertEqual(cbuild.vcpkg_pins(STORE_VCPKG, None), [
+            ("exact", 5, "zlib"), ("range", 6, "fmt"), ("exact", 7, "sqlite3"),
+        ])
+        self.assertEqual(cbuild.vcpkg_pins('{"dependencies": ["zlib"]}', None), [("unpinned", 1, "zlib")])
+        configuration = '{"default-registry": {"kind": "git", "baseline": "0123456789abcdef"}}'
+        self.assertEqual(cbuild.vcpkg_pins('{"dependencies": ["zlib"]}', configuration), [("exact", 1, "zlib")])
+        self.assertEqual(cbuild.vcpkg_pins("{not json", None), [])
+        self.assertEqual(cbuild.bazel_pins(STORE_MODULE_BAZEL), [("exact", 2, "zlib"), ("unpinned", 3, "fmt")])
+        self.assertEqual(cbuild.bazel_pins(STORE_WORKSPACE), [
+            ("exact", 3, "sqlite"), ("unpinned", 7, "cjson"), ("exact", 8, "yaml"),
+        ])
+        self.assertEqual(cbuild.autoconf_pins(STORE_CONFIGURE), [
+            ("range", 3, "glib-2.0"), ("unpinned", 3, "gio-2.0"), ("exact", 4, "openssl"),
+        ])
+        gitmodules = '[submodule "third_party/zlib"]\n\tpath = third_party/zlib\n\turl = https://example.com/zlib.git\n'
+        answers = self.pins({
+            "conanfile.txt": conan_text, "src/vcpkg.json": STORE_VCPKG, "MODULE.bazel": STORE_MODULE_BAZEL,
+            "configure.ac": STORE_CONFIGURE, ".gitmodules": gitmodules, "src/conanfile.py": STORE_CONANFILE_PY,
+        })
+        self.assertEqual([answer[0] for answer in answers], [
+            ".gitmodules", "MODULE.bazel", "MODULE.bazel", "conanfile.txt", "conanfile.txt", "configure.ac",
+            "configure.ac", "configure.ac", "src/conanfile.py", "src/conanfile.py", "src/vcpkg.json",
+            "src/vcpkg.json",
+        ])
+
+    def test_only_the_build_files_of_the_code_are_read(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "deps.cmake").write_text("find_package(Secret 1.0)\n")
+        self.write_repo({
+            "CMakeLists.txt": "find_package(ZLIB 1.2)\n",
+            "src/store.c": STORE_C,
+            "src/CMakeLists.txt": "find_package(OpenSSL)\n",
+            "cmake/deps.cmake": 'CPMAddPackage("gh:fmtlib/fmt#10.2.1")\n',
+            "cmake/modules/FindUV.cmake": "pkg_check_modules(PC_UV QUIET libuv)\n",
+            "cmake/StoreConfig.cmake": "find_dependency(ZLIB)\nfind_package(Other)\n",
+            "vendor/zlib/CMakeLists.txt": "find_package(Vendored)\n",
+            "vendor/zlib/zlib.c": "int zlib;\n",
+            "tools/meson.build": "dependency('tool')\n",
+            "tools/subprojects/tool.wrap": "[wrap-git]\nrevision=main\n",
+        })
+        (self.tmp / "repo" / "src" / "CMake").symlink_to(outside, target_is_directory=True)
+        found = cbuild.build_files(self.tmp / "repo", {"src"})
+        # the find module and the package configuration search for a library; they require none.
+        # The vendored copy and the tools are not where the code is, and a linked folder is not entered.
+        self.assertEqual(found, ["CMakeLists.txt", "cmake/deps.cmake", "src/CMakeLists.txt"])
+
+    def test_cpp_reads_the_same_build_files(self):
+        self.write_repo({"CMakeLists.txt": STORE_CMAKE, "src/store.cpp": "int main() { return 0; }\n"})
+        expected = lang_c.repo_answers(self.tmp / "repo", ["src/store.cpp"])
+        self.assertTrue(expected)
+        self.assertEqual(repo_answers("cpp", self.tmp / "repo", ["src/store.cpp"]), expected)
+        self.assertEqual(lang_cpp.repo_answers(self.tmp / "repo", ["src/store.cpp"]), expected)
+
+    def test_pinning_is_read_from_the_build_files_and_not_asked_of_the_model(self):
+        config = self.write_repo({**STORE_REPO, "CMakeLists.txt": "project(Store C)\nfind_package(ZLIB 1.2.13)\n"})
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        pinned = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["qid"] == "DEP-05"]
+        self.assertEqual([(a["path"], a["lang"], a["option"], a["line"]) for a in pinned],
+                         [("CMakeLists.txt", "c", "range", 2)])
+        self.assertFalse([call for call in read_jsonl(work / "plan" / "calls.jsonl") if "DEP-05" in call["qids"]])
+        entry = json.loads((work / "tallies" / "tallies.json").read_text())["languages"]["c"]["DEP-05"]
+        self.assertEqual((entry["standing"], entry["winner"]), ("consensus", "range"))
 
 
 class CommentsTest(unittest.TestCase):

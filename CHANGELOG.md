@@ -31,6 +31,20 @@
   1,656 C questions instead of 2,162. It makes 670 calls instead of 664: documentation is asked about every
   pack question, and the C pack adds six calls for it. Every answer on the 523 `.c` and `.h` files of the six
   repos cites a line that holds its anchor. (Backlog item 7.)
+- For C and C++, dependency pinning (DEP-05) is read from the build files by `cbuild.py`: the ones in the
+  directories of the code and the directories above them. It reads CMake's `FetchContent`, `ExternalProject`,
+  CPM, `find_package` and `pkg_check_modules`, with the variables a file sets one way only; Meson's
+  `dependency()` calls and the wrap files of its subprojects; `conanfile.txt`, and `conanfile.py` as a syntax
+  tree that is never run; `vcpkg.json` with its baseline and overrides; `MODULE.bazel` and `WORKSPACE`;
+  `PKG_CHECK_MODULES` in `configure.ac`; and `.gitmodules`. A commit, a release tag or a download checked
+  against a hash is exact; a minimum version is a range; a branch, or a library asked for by name with no
+  version, is unpinned. A version the build works out, such as a variable set two ways or a cache variable
+  left empty for the builder, is not counted, nor are CMake's find modules or parts of the toolchain such as
+  threads and Python. Each build file is answered on its own, as a `Cargo.toml` is. On seven projects built
+  with CMake or Meson (pygobject, matplotlib, pyzmq, onnx, ninja, pybind11, llama-cpp-python), 25 build files
+  give 46 answers, 20 for C and 26 for C++: 20 exact, 10 range and 16 unpinned, each citing a line that holds
+  its anchor. llama-cpp-python's build files lie in its vendored copy of llama.cpp, which the inventory leaves
+  out. The six C repos above build with `setup.py` alone, so they give none, and their plan is unchanged.
 - The outline shows the architecture lens an include graph for C, as it does an import graph for Python, Go
   and Rust. A node is a module: a `.c` file with the `.h` file of the same name, beside it or, when the name
   is unique, anywhere, and with the private headers beside it such as `store_internal.h`. An `#include` is

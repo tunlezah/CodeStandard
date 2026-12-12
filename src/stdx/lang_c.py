@@ -2,7 +2,7 @@
 
 import re
 
-from . import pack_c
+from . import cbuild, pack_c
 from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve_include, scan, shared_view
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
@@ -14,7 +14,7 @@ GRAPH_UNIT = "modules"
 # the endings that mark a header as the private part of the module of the same name: store_internal.h
 PRIVATE_HEADERS = ("_internal", "_private", "_priv", "_impl", "_int", "_inl", "-inl")
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | pack_c.MEASURED
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"} | pack_c.MEASURED
 # questions C itself settles: they are not asked, and no practice is reported for them
 DECIDED = {
     "TYP-01": "C is statically typed: every parameter and result has a declared type.",
@@ -324,3 +324,11 @@ def repo_graph(root, file_imports):
             if target in names and names[target] != names[path]:
                 edges[names[path]].add(names[target])
     return edges, _cycles(edges)
+
+
+def repo_answers(root, paths):
+    """Answer DEP-05 from the build files of the repo's C code: [(path, 'DEP-05', option, line, anchor)].
+
+    paths are the repo's in-scope C files; see cbuild.pinning_answers for the files read.
+    """
+    return cbuild.pinning_answers(root, {path.rpartition("/")[0] for path in paths})

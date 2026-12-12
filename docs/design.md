@@ -97,6 +97,7 @@ and avoid-pattern hits in them are counted separately.
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
 | DEP-05 version pinning | Python | `requirements*.txt` at the repo root; one answer for each repo |
 | DEP-05 version pinning | Rust | `cargo.py`: every dependency table of every `Cargo.toml`, read with `tomllib`. A bare `"1.2"` is a range, as cargo reads it; only `=1.2.3` or a git revision or tag is exact. Crates given by path or inherited from the workspace are not counted. |
+| DEP-05 version pinning | C, C++ | `cbuild.py`: the build files in the code's directories and the directories above them. CMake's `FetchContent`, `ExternalProject`, CPM, `find_package` and `pkg_check_modules`, with the variables set one way only; Meson's `dependency()` calls and the wrap files of its subprojects; `conanfile.txt`, and `conanfile.py` read as a syntax tree, never run; `vcpkg.json` with its baseline and overrides; `MODULE.bazel` and `WORKSPACE`; `PKG_CHECK_MODULES` in `configure.ac`; `.gitmodules`. A commit, a release tag or a download checked against a hash is exact; a minimum is a range; a branch, or a library asked for by name with no version, is unpinned. A version the build works out, CMake's find modules and the toolchain (threads, Python) are not counted. |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 | Function length | Go, Rust, C | `lang_go.py`, `lang_rust.py`, `lang_c.py` |
