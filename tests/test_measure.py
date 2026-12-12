@@ -9,7 +9,9 @@ from stdx.inventory import file_role
 from stdx import lang_c, lang_cpp
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
-from stdx.util import glob_match, name_case, redact_secrets, window_chunks, write_text
+from stdx.languages import measure, repo_context
+from stdx.lexing import code_lines, line_starts
+from stdx.util import glob_match, name_case, redact_secrets, split_lines, window_chunks, write_text
 
 SOURCE = '''"""Module docstring."""
 import os
@@ -229,3 +231,46 @@ class CTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PAGED = {
+    "python": "import os\n\x0c\ndef first():\n    return 1\n\n"
+              "label = 'a\u2028b'\n\ndef readValue():\n    row_count = 2\n",
+    "c": "#include <stdio.h>\n\x0c\nint first(void) {\n    return 1;\n}\n"
+         "\x0c\nint readValue(void) {\n    int rowCount = 2;\n}\n",
+    "cpp": "class Store {\x0c\n};\n\x0c\nint readValue() {\n    int rowCount = 2;\n    return rowCount;\n}\n",
+    "go": "package store\n\x0c\nfunc readValue() int {\n\trow_count := 2\n\treturn row_count\n}\n",
+    "rust": "\x0c\nfn read_value() -> i32 {\n    let rowCount = 2;\n    rowCount\n}\n",
+}
+
+
+class LineNumberTest(unittest.TestCase):
+    """A form feed, a vertical tab or a line separator ends no line: compilers, editors and ast agree."""
+
+    def test_only_a_newline_or_a_carriage_return_ends_a_line(self):
+        line = "a\x0cb\x0bc\x1cd\x85e\u2028f\u2029g"
+        self.assertEqual(split_lines(line + "\r\nh\ri\n"), [line, "h", "i"])
+        self.assertEqual([split_lines(text) for text in ("", "\n", "a", "a\n\n")], [[], [""], ["a"], ["a", ""]])
+        self.assertEqual(line_starts("a\x0c\nb\nc"), [0, 3, 5])
+        self.assertEqual(len(code_lines("int a;\x0c /* x\x0c */\nint b;\n", "c")), 2)
+
+    def test_every_script_answer_cites_the_line_that_holds_its_anchor(self):
+        for lang, text in PAGED.items():
+            lines = split_lines(text)
+            reading = measure(lang, text, f"src/store.{lang}", repo_context(lang, Path("."), []))
+            cited = [(qid, line, anchor) for qid, _, line, anchor in reading["answers"] if line and anchor]
+            with self.subTest(lang=lang):
+                self.assertTrue(any(anchor in ("readValue", "read_value") for _, _, anchor in cited))
+                for qid, line, anchor in cited:
+                    self.assertIn(anchor, lines[line - 1], (qid, line))
+
+    def test_python_masks_and_chunks_by_the_same_lines(self):
+        text = "x = 1\x0c  # note\ndef f():\n    return 'a\u2028b'  # end\n"
+        masked = mask_python(text)
+        self.assertEqual([len(line) for line in masked], [len(line) for line in split_lines(text)])
+        self.assertEqual([line.split() for line in masked], [["x", "=", "1"], ["def", "f():"], ["return"]])
+        text = PAGED["python"] + "\n\ndef last():\n    return 3\n"
+        lines = split_lines(text)
+        _, spans = chunk_python(text, 16)
+        self.assertEqual(spans[-1][1], len(lines))
+        self.assertEqual([lines[start - 1] for start, _ in spans[1:]], ["def readValue():", "def last():"])

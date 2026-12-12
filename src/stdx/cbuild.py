@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .lang_common import tally
 from .lexing import line_of, line_starts
-from .util import regular_files, repo_file, safe_read_text
+from .util import regular_files, repo_file, safe_read_text, split_lines
 
 # the build files read in a folder that holds the project's code, or in a folder above one
 FOLDER_FILES = (
@@ -377,7 +377,7 @@ def meson_pins(text, variables):
 def wrap_pins(text):
     """Return [(option, line, anchor)] for one Meson wrap file: one entry, or none for a redirect."""
     kind, header, section, keys = None, 0, None, {}
-    for number, row in enumerate(text.splitlines(), 1):
+    for number, row in enumerate(split_lines(text), 1):
         stripped = row.strip()
         if not stripped or stripped.startswith(("#", ";")):
             continue
@@ -415,7 +415,7 @@ def conan_reference(reference):
 def conan_text_pins(text):
     """Return [(option, line, anchor)] for the requirements of a conanfile.txt."""
     out, section = [], None
-    for number, row in enumerate(text.splitlines(), 1):
+    for number, row in enumerate(split_lines(text), 1):
         stripped = row.strip()
         if stripped.startswith("["):
             section = stripped.strip("[]").strip()
@@ -476,7 +476,7 @@ def vcpkg_pins(text, configuration):
     baseline = bool(manifest.get("builtin-baseline")) or isinstance(registry, dict) and bool(registry.get("baseline"))
     overrides = manifest.get("overrides") if isinstance(manifest.get("overrides"), list) else []
     pinned = {item.get("name") for item in overrides if isinstance(item, dict)}
-    lines = text.splitlines()
+    lines = split_lines(text)
     start = next((number for number, row in enumerate(lines) if '"dependencies"' in row), 0)
     out = []
     for item in manifest.get("dependencies") if isinstance(manifest.get("dependencies"), list) else []:
@@ -617,7 +617,7 @@ def submodule_pins(text):
     """Return [(option, line, anchor)] for the submodules of a .gitmodules file: git records each one's commit."""
     return [
         ("exact", number, first_line(found.group(1)))
-        for number, row in enumerate(text.splitlines(), 1)
+        for number, row in enumerate(split_lines(text), 1)
         if (found := SUBMODULE.match(row))
     ]
 

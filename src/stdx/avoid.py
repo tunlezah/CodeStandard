@@ -12,7 +12,7 @@ from .model import cached_complete, make_model
 from .parse import parse_avoid_blocks, pattern_problem
 from .plan import active_languages
 from .tally import decided_tallies, load_decisions, rule_items
-from .util import any_glob, fill, log, read_jsonl, safe_read_text, write_jsonl, write_text
+from .util import any_glob, fill, log, read_jsonl, safe_read_text, split_lines, write_jsonl, write_text
 
 JUSTIFY = re.compile(r"(safety|security|nosec|noqa|nolint|justif|intentional|deliberate|because|reason)", re.I)
 
@@ -90,7 +90,7 @@ def search(ctx, inventories, candidates):
             if f["lang"] == "doc" or not relevant:
                 continue
             text = safe_read_text(inv["path"], f["path"]) or ""
-            raw = text.splitlines()
+            raw = split_lines(text)
             masked = masked_lines(f["lang"], text)
             prefixes = comment_prefixes(f["lang"])
             for c, rx in relevant:

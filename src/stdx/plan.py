@@ -19,6 +19,7 @@ from .util import (
     safe_read_text,
     sha256_file,
     short_hash,
+    split_lines,
     window_chunks,
     write_jsonl,
     write_text,
@@ -120,7 +121,7 @@ def units_for_file(ctx, inv, f, round2):
         return [unit(1, f["lines"], 0, f["tokens"], f["role"])]
     if text is None:
         text = safe_read_text(inv["path"], f["path"]) or ""
-    lines = text.splitlines()
+    lines = split_lines(text)
     header_end, spans = chunk(f["lang"], text, call["max_unit_tokens"]) or (
         0,
         window_chunks(lines, call["max_unit_tokens"]),
@@ -172,7 +173,7 @@ def build_units(ctx, inventories, languages):
                     "areas": [],
                     "round2": False,
                     "start": 1,
-                    "end": len(text.splitlines()),
+                    "end": len(split_lines(text)),
                     "header_end": 0,
                     "tokens": est_tokens(text),
                 }

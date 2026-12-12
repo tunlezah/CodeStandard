@@ -9,7 +9,7 @@ import re
 
 from .lang_common import BOOLEAN_PREFIX, banner_answers, marker_answers, suppression_answers, tally
 from .lexing import comments, line_of
-from .util import safe_read_text
+from .util import safe_read_text, split_lines
 
 MEASURED = {
     "GO-01", "GO-02", "GO-03", "GO-04", "GO-05", "GO-06", "GO-07", "GO-08", "GO-09", "GO-10", "GO-11", "GO-12",
@@ -200,7 +200,7 @@ def measure(found, code, text, starts, path, names):
     """
     see, answers = tally()
     found_comments = comments(text, "go")
-    first_code_line = next((n for n, row in enumerate(code.splitlines(), 1) if row.strip()), 1)
+    first_code_line = next((n for n, row in enumerate(split_lines(code), 1) if row.strip()), 1)
     initialisms(found, names, see)
     receivers(found, see)
     contexts(found, see)
@@ -240,7 +240,7 @@ def repo_answers(root, modules):
         manifest = f"{directory}/go.mod".lstrip("/")
         vendored = safe_read_text(root, f"{directory}/vendor/modules.txt".lstrip("/")) is not None
         out.append((manifest, "GO-16", "vendored" if vendored else "not_vendored", 0, ""))
-        lines = (safe_read_text(root, manifest) or "").splitlines()
+        lines = split_lines(safe_read_text(root, manifest) or "")
         replace = next((n for n, row in enumerate(lines, 1) if re.match(r"\s*replace\b", row)), 0)
         option, anchor = ("replace_used", "replace") if replace else ("no_replace", "")
         out.append((manifest, "GO-17", option, replace, anchor))

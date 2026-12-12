@@ -11,6 +11,7 @@ import re
 from bisect import bisect_left, bisect_right
 
 from .lexing import code_tokens, comments, line_of, line_starts, mask, skip_group, tokens
+from .util import split_lines
 
 CODE = re.compile(r"[^\W\d]\w*|\d(?:'?[\w.])*|::|->|\.\.\.|[-+*/%&|^!=<>]=|[^\s\w]")
 WORD = re.compile(r"[^\W\d]\w*\Z")
@@ -1147,7 +1148,7 @@ def doc_lines(text, lang):
     Only a comment that has its lines to itself counts; one that trails a statement describes
     that statement. Comments on adjoining lines are one comment.
     """
-    lines = text.splitlines()
+    lines = split_lines(text)
     owned = {}
     for _, first, last, body in comments(text, lang):
         if not lines[first - 1][: lines[first - 1].find(body[:2])].strip():
