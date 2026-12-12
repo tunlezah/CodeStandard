@@ -6,8 +6,7 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
-from .lang_python import import_graph
-from .languages import decided, measure, measured, plain_file_name
+from .languages import decided, import_graph, measure, measured, plain_file_name
 from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
 
 # questions answered by script for every language
@@ -99,12 +98,39 @@ def build_outline(repo, files, symbols, imports, graph_lines, budget):
     return "\n".join(kept) + "\n"
 
 
+def language_graph(lang, root, file_imports):
+    """Return (summary, outline lines) for one language's import graph, or ({}, []) when there is none.
+
+    The summary counts the nodes and the imports between them and lists the import cycles and the
+    most imported nodes. The lines say the same to the model that reads the outline.
+    """
+    built = import_graph(lang, root, file_imports) if len(file_imports) > 1 else None
+    if built is None:
+        return {}, []
+    edges, cycles, unit = built
+    fan_in = Counter(target for targets in edges.values() for target in targets)
+    graph = {
+        "unit": unit,
+        "modules": len(edges),
+        "edges": sum(len(targets) for targets in edges.values()),
+        "cycles": cycles,
+        "top_fan_in": fan_in.most_common(5),
+    }
+    lines = [
+        f"{lang.upper()} IMPORT GRAPH: {graph['modules']} {unit}, {graph['edges']} internal imports, "
+        f"{len(cycles)} import cycles"
+    ]
+    lines += [f"cycle: {' <-> '.join(node or '.' for node in group)}" for group in cycles[:10]]
+    lines += [f"most imported: {node or '.'} (by {n} {unit})" for node, n in graph["top_fan_in"]]
+    return graph, lines
+
+
 def measure_repo(ctx, inv):
     root = Path(inv["path"])
     files = in_scope(inv)
     code = [f for f in files if f["lang"] != "doc"]
     src_dirs = {"/".join(f["path"].split("/")[:-1]) for f in code if f["role"] != "test"}
-    answers, symbols, imports, py_imports = [], {}, {}, {}
+    answers, symbols, imports, read_imports = [], {}, {}, defaultdict(dict)
     stats = defaultdict(
         lambda: {
             "files": 0,
@@ -168,30 +194,20 @@ def measure_repo(ctx, inv):
         else:  # no reader for this language, or one that does not list declarations: fall back to line patterns
             symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
             imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
-        if f["lang"] == "python":
-            py_imports[f["path"]] = reading["imports"]
+        if reading:
+            read_imports[f["lang"]][f["path"]] = reading["imports"]
 
     if any(f["lang"] == "python" for f in code):
         pseudo = {"path": "", "lang": "python", "role": "src"}
         for name, option, line, anchor in pinning_answers(root):
             answer({**pseudo, "path": name}, "DEP-05", option, line, anchor)
 
-    graph, graph_lines = {}, []
-    if len(py_imports) > 1:
-        edges, cycles = import_graph(py_imports)
-        fan_in = Counter(dst for targets in edges.values() for dst in targets)
-        graph = {
-            "modules": len(edges),
-            "edges": sum(len(t) for t in edges.values()),
-            "cycles": cycles,
-            "top_fan_in": fan_in.most_common(5),
-        }
-        graph_lines = [
-            f"PYTHON IMPORT GRAPH: {graph['modules']} files, {graph['edges']} internal imports, "
-            f"{len(cycles)} import cycles"
-        ]
-        graph_lines += [f"cycle: {' <-> '.join(group)}" for group in cycles[:10]]
-        graph_lines += [f"most imported: {path} (by {n} files)" for path, n in graph["top_fan_in"]]
+    graphs, graph_lines = {}, []
+    for lang, file_imports in sorted(read_imports.items()):
+        graph, lines_for_outline = language_graph(lang, root, file_imports)
+        if graph:
+            graphs[lang] = graph
+            graph_lines += lines_for_outline
 
     budget = ctx.cfg["call"]["code_tokens"]
     if ctx.prompt_budget is not None:
@@ -218,7 +234,8 @@ def measure_repo(ctx, inv):
         {
             "repo": inv["repo"],
             "languages": languages,
-            "import_graph": graph,
+            "import_graph": graphs.get("python", {}),
+            "import_graphs": graphs,
             "script_answers": len(answers),
             "outline_tokens": est_tokens(outline),
         },

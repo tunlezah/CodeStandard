@@ -3,6 +3,7 @@
 from . import lang_go
 from .lang_c import MEASURED as C_MEASURED, measure_c
 from .lang_python import MEASURED as PYTHON_MEASURED, chunk_python, mask_python, measure_python
+from .lang_python import import_graph as python_import_graph
 from .lexing import TOKENS, code_lines
 
 # languages read by a module with the full set of functions: measure, MEASURED and DECIDED
@@ -58,3 +59,18 @@ def chunk(lang, text, max_tokens):
     if lang in READERS:
         return READERS[lang].chunk(text, max_tokens)
     return chunk_python(text, max_tokens) if lang == "python" else None
+
+
+def import_graph(lang, root, file_imports):
+    """Resolve the imports between a repo's own files or packages in one language.
+
+    file_imports maps each file to what it imports, as the reader reported it. Returns
+    (edges, cycles, unit), unit naming what a node is ('files' or 'packages'), or None for a
+    language whose imports stdx cannot resolve.
+    """
+    if lang == "python":
+        return (*python_import_graph(file_imports), "files")
+    if lang in READERS and hasattr(READERS[lang], "repo_graph"):
+        built = READERS[lang].repo_graph(root, file_imports)
+        return (*built, READERS[lang].GRAPH_UNIT) if built else None
+    return None

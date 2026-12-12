@@ -547,6 +547,52 @@ class GoChunkTest(Tmp):
         self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
 
 
+class GoGraphTest(Tmp):
+    FILES = {
+        "go.mod": "module example.com/shop\n\ngo 1.22\n",
+        "cmd/shop/main.go": (
+            'package main\n\nimport (\n\t"example.com/shop/api"\n\t"example.com/shop/internal/store"\n)\n'
+        ),
+        "api/api.go": 'package api\n\nimport (\n\t"fmt"\n\n\t"example.com/shop/internal/store"\n)\n',
+        "api/api_test.go": 'package api_test\n\nimport "example.com/shop/api"\n',
+        "internal/store/store.go": 'package store\n\nimport "database/sql"\n',
+        "tools/gen/go.mod": "module example.com/gen\n",
+        "tools/gen/main.go": 'package main\n\nimport "example.com/shopping/api"\n',
+    }
+
+    def test_imports_between_the_repos_own_packages_are_resolved_through_go_mod(self):
+        self.write_repo(self.FILES)
+        imports = {
+            path: lang_go.measure(text, path)["imports"] for path, text in self.FILES.items() if path.endswith(".go")
+        }
+        edges, cycles = lang_go.repo_graph(self.tmp / "repo", imports)
+        self.assertEqual(
+            edges,
+            {
+                "cmd/shop": {"api", "internal/store"},
+                "api": {"internal/store"},  # the external test package importing api is not an edge to itself
+                "internal/store": set(),
+                "tools/gen": set(),  # example.com/shopping is another module, not this one with a longer name
+            },
+        )
+        self.assertEqual(cycles, [])
+
+    def test_a_cycle_is_reported_and_no_edge_is_guessed_without_a_module_path(self):
+        imports = {"a/a.go": ["m/b"], "b/b.go": ["m/a"], "c/c.go": ["m/a", "fmt"]}
+        edges, cycles = lang_go.import_graph(imports, {"": "m"})
+        self.assertEqual(cycles, [["a", "b"]])
+        self.assertEqual(edges["c"], {"a"})
+        self.assertIsNone(lang_go.repo_graph(self.tmp, imports))
+
+    def test_the_outline_tells_the_architecture_lens_about_the_graph(self):
+        config = self.write_repo(self.FILES)
+        for stage in ("inventory", "measure"):
+            self.assertEqual(main(["--config", config, stage]), 0)
+        outline = (self.tmp / "stdx-work" / "plan" / "outline" / "a.txt").read_text()
+        self.assertIn("GO IMPORT GRAPH: 4 packages, 3 internal imports, 0 import cycles", outline)
+        self.assertIn("most imported: internal/store (by 2 packages)", outline)
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"

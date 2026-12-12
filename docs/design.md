@@ -92,6 +92,7 @@ and avoid-pattern hits in them are counted separately.
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
 | Function length | Go | `lang_go.py` |
+| Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Large files cut at declarations, header repeated | Python, Go | `ast`; `lang_go.py`. Other languages are cut by line count. |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.

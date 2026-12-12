@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The repo outline carries an import graph for Go: which of the repo's own packages import which, resolved
+  through the module path in `go.mod`, with the most imported packages. `metrics/<repo>.json` holds one graph
+  per language under `import_graphs`; `import_graph` is still the Python one.
 - A large Go file is cut into units at its top-level declarations, each chunk starting at a declaration's
   comment, with the package clause and imports shown again above every later chunk. It used to be cut by
   line count, so a chunk could start in the middle of a function with no imports in sight.

@@ -8,7 +8,9 @@ stdx.lexing leaves once comments and literals are set aside.
 import re
 
 from .lang_common import chunk_at, coverage, tally
+from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, comments, line_of, line_starts, mask, skip_group
+from .util import safe_read_text
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
@@ -21,6 +23,9 @@ DECIDED = {
     "STR-02": "Go has no inheritance; types are built by embedding.",
     "ERR-08": "Go has no assert statement.",
 }
+# what one node of the import graph is: Go imports packages, which are directories
+GRAPH_UNIT = "packages"
+MODULE_LINE = re.compile(r"^\s*module\s+\"?([^\s\"]+)", re.M)
 # file-name endings the go tool gives a meaning to; they say nothing about how the team names files
 FORCED_ENDINGS = re.compile(
     r"(_test)?(_(aix|android|darwin|dragonfly|freebsd|illumos|ios|js|linux|netbsd|openbsd|plan9|solaris|wasip1"
@@ -455,3 +460,51 @@ def chunk(text, max_tokens):
 
     header_end = min(found["header_end"], 60)
     return header_end, chunk_at(lines, header_end, [with_comment(line) for line in found["starts"]], max_tokens)
+
+
+def module_paths(root, directories):
+    """Return {directory: module path} for every go.mod at or above the given repo directories."""
+    found, checked = {}, set()
+    for directory in directories:
+        parts = directory.split("/") if directory else []
+        for depth in range(len(parts), -1, -1):
+            folder = "/".join(parts[:depth])
+            if folder in checked:
+                break
+            checked.add(folder)
+            match = MODULE_LINE.search(safe_read_text(root, f"{folder}/go.mod".lstrip("/")) or "")
+            if match:
+                found[folder] = match.group(1)
+    return found
+
+
+def import_graph(file_imports, modules):
+    """Resolve imports between a repo's own Go packages.
+
+    file_imports maps a file path to the import paths it names; modules maps a directory to the
+    module path its go.mod declares. Returns (edges, cycles): edges maps each package directory to
+    the package directories it imports. Without a go.mod nothing can be resolved, and no edge is
+    guessed. The compiler refuses import cycles, so a cycle here means code that does not build.
+    """
+    packages = {path.rpartition("/")[0] for path in file_imports}
+    longest_first = sorted(modules.items(), key=lambda item: -len(item[1]))
+    edges = {package: set() for package in packages}
+    for path, imports in file_imports.items():
+        here = path.rpartition("/")[0]
+        for imported in imports:
+            home = next((item for item in longest_first if (imported + "/").startswith(item[1] + "/")), None)
+            if home is None:
+                continue
+            target = "/".join(part for part in (home[0], imported[len(home[1]) + 1 :]) if part)
+            if target in packages and target != here:
+                edges[here].add(target)
+    return edges, _cycles(edges)
+
+
+def repo_graph(root, file_imports):
+    """Return (edges, cycles) for the Go packages of the repo at root, or None when it has no go.mod.
+
+    See import_graph. Without a module path an import cannot be told from a standard library one.
+    """
+    modules = module_paths(root, {path.rpartition("/")[0] for path in file_imports})
+    return import_graph(file_imports, modules) if modules else None
