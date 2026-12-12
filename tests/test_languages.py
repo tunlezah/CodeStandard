@@ -10,6 +10,7 @@ from pathlib import Path
 
 from stdx import cargo, lang_go, lang_rust, pack_rust
 from stdx.cli import main
+from stdx.inventory import header_language
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
 from stdx.util import read_jsonl
@@ -199,6 +200,67 @@ class RustLexerTest(unittest.TestCase):
         self.assertEqual(
             [kind for kind, _ in kinds(text, "rust")],
             ["doc", "doc", "comment", "comment", "doc", "doc", "comment", "comment", "comment"],
+        )
+
+
+C_API_H = """#ifndef ORDERS_H
+#define ORDERS_H
+#ifdef __cplusplus
+extern "C" {
+class OnlySeenByCxx;
+#endif
+/* a class of orders; see std::vector in the C++ wrapper */
+struct order { int class_id; };
+int order_load(struct order *order, const char *template_name);
+#ifdef __cplusplus
+}
+#endif
+#endif
+"""
+
+
+class HeaderLanguageTest(Tmp):
+    def test_what_a_c_compiler_would_refuse_makes_a_header_cpp(self):
+        for code in (
+            "class Order {\npublic:\n    int id;\n};\n",
+            "namespace shop {\nint load();\n}\n",
+            "template <typename T> T twice(T value);\n",
+            "#include <vector>\nint load();\n",
+            "struct Order { std::string name; };\n",
+            "enum class Kind { fast, slow };\n",
+        ):
+            self.assertEqual(header_language(code, {"c"}), "cpp", code)
+
+    def test_a_c_header_stays_c_whatever_it_keeps_for_cpp_callers(self):
+        # what stands under #ifdef __cplusplus, in a comment or in a name is not C++ code
+        self.assertEqual(header_language(C_API_H, {"c"}), "c")
+        self.assertEqual(header_language(C_API_H, {"c", "cpp"}), "c")
+        self.assertEqual(header_language("#include <stdint.h>\nint class_of(int klass);\n", set()), "c")
+
+    def test_a_header_that_could_be_either_goes_with_its_directory(self):
+        plain = "#define ORDERS_MAX 8\nint order_count(void);\n"
+        files = {
+            "core/orders.h": plain, "core/orders.cpp": "int order_count() { return 0; }\n",
+            "legacy/orders.h": plain, "legacy/orders.c": "int order_count(void) { return 0; }\n",
+            "mixed/orders.h": plain, "mixed/a.c": "int a;\n", "mixed/b.cc": "int b;\n",
+            "include/shop/orders.h": plain, "include/shop/store.h": "namespace shop { class Store; }\n",
+            "include/c_api/orders.h": plain, "include/c_api/store.h": C_API_H,
+        }
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "inventory"]), 0)
+        inventory = json.loads((self.tmp / "stdx-work" / "inventory" / "a.json").read_text())
+        langs = {f["path"]: f["lang"] for f in inventory["files"] if f["path"].endswith(".h")}
+        self.assertEqual(
+            langs,
+            {
+                "core/orders.h": "cpp",  # beside C++ sources
+                "legacy/orders.h": "c",
+                "mixed/orders.h": "c",  # beside both, and nothing in it needs C++
+                "include/shop/orders.h": "cpp",  # a directory of headers follows the headers that show C++
+                "include/shop/store.h": "cpp",
+                "include/c_api/orders.h": "c",
+                "include/c_api/store.h": "c",
+            },
         )
 
 

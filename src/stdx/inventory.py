@@ -8,6 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .lexing import mask
 from .util import (
     MAX_BYTES,
     any_glob,
@@ -48,6 +49,16 @@ LANGS = {
     ".swift": "swift",
     ".ps1": "powershell",
 }
+CPP_SOURCES = {".cc", ".cpp", ".cxx", ".hpp", ".hh"}
+# what a C compiler would not accept: a class, a namespace, a template, an access label, a C++ cast, std::,
+# or a standard header named without .h
+CPP_ONLY = re.compile(
+    r"\bclass\s+\w+\s*(?:final\s*)?[:{;]|\bnamespace\b[\s\w:]*\{|\btemplate\s*<|\b(?:public|private|protected)\s*:"
+    r"|\busing\s+(?:namespace\b|\w+\s*=)|\bstd::|\b(?:static_cast|dynamic_cast|reinterpret_cast|const_cast|noexcept)\b"
+    r"|^[ \t]*#[ \t]*include[ \t]*<[a-z_]+>",
+    re.M,
+)
+CONDITIONAL = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
 DOC_NAME = re.compile(r"(contributing|style|coding|standard|convention|hacking)", re.I)
 TEST_DIRS = ("test", "tests", "spec", "specs", "__tests__")
 # the last alternative is Rust: tests.rs beside the module it tests, declared there as a test module
@@ -149,6 +160,65 @@ def last_changes(root):
     return seen
 
 
+def c_only_lines(text):
+    """Return the lines of a header that a C compiler reads, comments and literals blanked.
+
+    The lines under #ifdef __cplusplus, and under the #else of #ifndef __cplusplus, are left out:
+    a C header may keep an extern "C" wrapper or a few C++ helpers there and still be a C header.
+    """
+    kept, stack = [], []
+    for line in mask(text, "c").splitlines():
+        match = CONDITIONAL.match(line)
+        if match:
+            word, rest = match.groups()
+            names_cpp = "__cplusplus" in rest
+            if word in ("if", "ifdef", "ifndef"):
+                negative = word == "ifndef" or "!" in rest
+                stack.append("no" if not names_cpp else "c" if negative else "cpp")
+            elif word in ("elif", "else") and stack:
+                stack[-1] = {"cpp": "c", "c": "cpp"}.get(stack[-1], "no") if word == "else" else "no"
+            elif word == "endif" and stack:
+                stack.pop()
+        elif "cpp" not in stack:
+            kept.append(line)
+    return kept
+
+
+def shows_cpp(text):
+    """True when a header holds code a C compiler would not accept."""
+    return bool(CPP_ONLY.search("\n".join(c_only_lines(text))))
+
+
+def header_language(text, beside):
+    """Return 'cpp' or 'c' for a .h file. beside holds the languages of the files in its directory.
+
+    Its own code decides first: anything a C compiler would not accept makes it C++. A header that
+    could be either, such as one that only declares functions and structs, goes with its
+    directory: C++ when everything beside it is C++.
+    """
+    return "cpp" if shows_cpp(text) or beside == {"cpp"} else "c"
+
+
+def languages_beside(root, paths):
+    """Return {directory: the C-family languages of its files}, to settle the headers that could be either.
+
+    The sources decide: {'c'}, {'cpp'} or both. A directory of headers alone is C++ when one of
+    its headers is.
+    """
+    suffixes, headers = {}, {}
+    for rel in paths:
+        folder, suffix = rel.rpartition("/")[0], Path(rel).suffix.lower()
+        suffixes.setdefault(folder, set()).add(suffix)
+        if suffix == ".h":
+            headers.setdefault(folder, []).append(rel)
+    beside = {}
+    for folder, found in suffixes.items():
+        beside[folder] = ({"c"} if ".c" in found else set()) | ({"cpp"} if found & CPP_SOURCES else set())
+        if not beside[folder] and any(shows_cpp(safe_read_text(root, rel) or "") for rel in headers.get(folder, ())):
+            beside[folder] = {"cpp"}
+    return beside
+
+
 def file_role(path, lang):
     parts = path.lower().split("/")
     if lang == "doc":
@@ -234,6 +304,7 @@ def inventory_repo(cfg, repo):
         raise SystemExit(f"repo {repo['name']}: a commit is pinned but {root} is not a git checkout")
     paths = _list_paths(root)
     info["tooling"], info["ci_files"] = _tooling(root, paths)
+    beside = languages_beside(root, paths)
     for rel in sorted(paths):
         full = repo_file(root, rel)
         if full is None:
@@ -272,6 +343,8 @@ def inventory_repo(cfg, repo):
                 entry["status"] = "excluded:binary"
             else:
                 text = data.decode("utf-8", errors="replace")
+                if ext == ".h":
+                    entry["lang"] = header_language(text, beside[rel.rpartition("/")[0]])
                 lines = text.splitlines()
                 entry["lines"], entry["tokens"] = len(lines), est_tokens(text)
                 head_text = "\n".join(lines[:5]).lower()
