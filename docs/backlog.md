@@ -198,7 +198,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 20. CI job that checks a repo against the agreed standard
 
-- **Status:** Partly done: `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Open: a CI example, and item 46 for the Python checks.
+- **Status:** Partly done: `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. Open: a CI example.
 - **Priority:** 4
 - **Why.** Once a standard is approved, new code should be checked against the script-measured rules.
 - **Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs
@@ -450,7 +450,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 46. Make conform skip the paths the standard was not built from
 
-- **Status:** Partly done: `measured` checks and advisory rules read only the files inventory would put in scope. Open: the two Python checks still read every .py file.
+- **Status:** Done. `stdx conform` reads only the code files inventory would put in scope: not those `exclude_globs` names, and not generated, minified, binary or large files.
 - **Priority:** 3
 - **Why.** 'stdx conform' checks every .py file under the target repo. A repo with a virtual environment or vendored code gets thousands of findings from code the team did not write, and exclude_globs is ignored.
 - **Files.** src/stdx/policy.py, src/stdx/cli.py, tests/test_pipeline.py

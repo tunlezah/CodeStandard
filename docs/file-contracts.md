@@ -77,8 +77,8 @@ are `"option"`, the option the rule asks for; `"accept"`, a list of other option
 `not_used` for a rule that asks a `goto` to jump to a cleanup label; and `"question"`, which defaults to the
 question id after the colon of a `language:question id` rule id. The question must be one a script answers
 in each language the rule applies to, so a question the model answers stays advisory. `stdx policy-check`
-checks the question, the options and the languages against the question bank. A measured check reads only
-the target repo's code files that inventory would put in scope: not those `exclude_globs` names, and not
+checks the question, the options and the languages against the question bank. Every check reads only the
+target repo's code files that inventory would put in scope: not those `exclude_globs` names, and not
 generated, minified, binary or large files.
 `stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
 and `stdx conform --target-repo PATH` runs only explicit blocking checks.
