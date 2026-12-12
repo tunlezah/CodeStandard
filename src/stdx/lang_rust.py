@@ -7,7 +7,28 @@ groups it is inside, which tells a method from a free function and test code fro
 
 import re
 
-from .lexing import code_tokens, line_of, line_starts, tokens
+from .inventory import file_role
+from .lang_common import coverage, tally
+from .lexing import code_tokens, line_of, line_starts, mask, tokens
+from .util import name_case
+
+# question ids this module answers without a model
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+# questions Rust itself settles: they are not asked, and no practice is reported for them
+DECIDED = {
+    "TYP-01": "Rust is statically typed: every parameter and return value has a declared type.",
+    "TYP-05": "A Rust binding cannot be changed unless it is marked mut; immutability is the default.",
+    "NAM-08": "A Rust item is private unless it is marked pub; there is no other marker.",
+    "DEP-03": "A Rust module exports only the items it marks pub.",
+    "STR-02": "Rust has no inheritance; behaviour is shared through traits.",
+    "ERR-09": "Rust releases a value when its owner goes out of scope; there is no other way to write it.",
+}
+# a let or for that binds one plain name; a pattern (Some(x), Point { x }, path::CONST) is left alone
+LET = re.compile(r"\blet\s+(?:mut\s+)?((?:r#)?[^\W\d]\w*)\b(?!\s*(?:::|[({!]))")
+LET_TUPLE = re.compile(r"\blet\s*\(([^()=;]*)\)\s*(?::[^=;]*)?=")
+FOR = re.compile(r"\bfor\s+(?:mut\s+)?((?:r#)?[^\W\d]\w*)\s+in\b")
+# the first segments of a path that names something in the crate itself
+OWN_PATHS = ("crate", "self", "super")
 
 # a lifetime or a raw identifier is one token; -> and => are kept whole so their '>' closes nothing
 CODE = re.compile(
@@ -148,12 +169,14 @@ def use_paths(toks, prefix=""):
 def scan(text):
     """Read one Rust file. Returns a dict:
 
-      functions      [{name, line, end, vis, scope, params, doc, test, body, in_macro, returns, qualifiers}]
-                     scope is 'impl T', 'trait T', 'mod m', 'fn f' or ''; body is (start, end) offsets or None
-      types          [{name, kind, line, vis, doc, fields, variants, derives, test}]; kind is struct, enum,
-                     union, trait or type; fields are [(name, type, line)]
-      values         [{name, kind, line, vis, doc}]; kind is const or static
-      mods           [{name, line, inline, test}]
+      functions      [{name, line, end, vis, scope, params, typed_params, doc, test, body, in_macro, returns,
+                     qualifiers, attributes}]
+                     scope is 'impl T', 'trait T', 'mod m', 'fn f' or ''; body is (start, end) offsets or None;
+                     typed_params are [(name, type, line)] for the parameters that bind one name
+      types          [{name, kind, line, vis, doc, fields, variants, derives, attributes, test}]; kind is
+                     struct, enum, union, trait or type; fields are [(name, type, line)]
+      values         [{name, kind, line, vis, doc, test, mutable}]; kind is const or static
+      mods           [{name, line, end, inline, test}]
       impls          [{target, trait, line}]
       uses           [(path, line)]
       macros         [(name, line)]
@@ -161,14 +184,16 @@ def scan(text):
       unsafe_blocks  [(line, says why)]
       test_spans     [(first line, last line)] of test modules and test functions
       starts         the first line of every item at the top level of the file
+      balanced       False when a bracket is never closed or closes nothing: the file is not valid Rust
     """
     toks = code_tokens(text, "rust", CODE)
     forward, backward = pair_brackets(toks)
+    brackets = sum(1 for tok in toks if tok[0] in OPENERS or tok[0] in OPENERS.values())
     starts = line_starts(text)
     lines, code_only = text.splitlines(), _blank_lines(text)
     doc_rows, safety_rows = _comment_rows(text, starts)
     found = {key: [] for key in ("functions", "types", "values", "mods", "impls", "uses", "macros")}
-    found.update(crate_attrs=[], unsafe_blocks=[], test_spans=[], starts=[])
+    found.update(crate_attrs=[], unsafe_blocks=[], test_spans=[], starts=[], balanced=brackets == 2 * len(backward))
     stack = []  # (kind, name, close index, is test)
 
     def line(index):
@@ -244,16 +269,16 @@ def scan(text):
         if token(at) != "(" or at not in forward:
             return index + 1
         close = forward[at]
-        params = []
+        params, typed_params = [], []
         for part in split_top(toks[at + 1 : close]):
             part = strip_attributes(part)
             colon = next((i for i, tok in enumerate(part) if tok[0] == ":"), len(part))
-            pattern = [tok[0] for tok in part[:colon] if tok[0] not in ("mut", "ref", "&")]
-            lifetime_free = [word for word in pattern if not word.startswith("'")]
-            if lifetime_free == ["self"] or (lifetime_free and lifetime_free[0] == "self"):
+            pattern = [tok for tok in part[:colon] if tok[0] not in ("mut", "ref", "&") and tok[0][:1] != "'"]
+            if pattern and pattern[0][0] == "self":
                 params.append("self")
-            elif len(lifetime_free) == 1 and is_name(lifetime_free[0]):
-                params.append(lifetime_free[0])
+            elif len(pattern) == 1 and is_name(pattern[0][0]):
+                params.append(pattern[0][0])
+                typed_params.append((pattern[0][0], join(part[colon + 1 :]), line_of(starts, pattern[0][1])))
             elif part:
                 params.append("_")
         end = body_after(close + 1)
@@ -270,12 +295,14 @@ def scan(text):
                 "vis": vis,
                 "scope": scope(),
                 "params": params,
+                "typed_params": typed_params,
                 "doc": documented(first, attributes),
                 "test": test,
                 "body": (toks[end][1], toks[last][2]) if has_body else None,
                 "in_macro": any(frame[0] == "macro" for frame in stack),
                 "returns": returns,
                 "qualifiers": qualifiers,
+                "attributes": attributes,
             }
         )
         if top_level():
@@ -313,6 +340,7 @@ def scan(text):
                 "variants": variants,
                 "derives": [d.split("::")[-1] for d in derives],
                 "derive_attributes": sum(1 for a in attributes if a.startswith("derive(")),
+                "attributes": attributes,
                 "test": in_test(),
             }
         )
@@ -372,6 +400,8 @@ def scan(text):
                         "line": line(at),
                         "vis": vis,
                         "doc": documented(first, attributes),
+                        "test": in_test(),
+                        "mutable": token(index + 1) == "mut",
                     }
                 )
             if top_level():
@@ -411,6 +441,7 @@ def scan(text):
                         "variants": [],
                         "derives": [],
                         "derive_attributes": 0,
+                        "attributes": attributes,
                         "test": in_test(),
                     }
                 )
@@ -422,7 +453,10 @@ def scan(text):
         elif word == "mod" and following and is_name(following) and token(index + 2) in ("{", ";"):
             _, _, attributes, first = item_head(index)
             inline, test = token(index + 2) == "{", is_test_config(attributes)
-            found["mods"].append({"name": following, "line": line(index + 1), "inline": inline, "test": test})
+            end = line(forward[index + 2]) if inline and index + 2 in forward else line(index + 2)
+            found["mods"].append(
+                {"name": following, "line": line(index + 1), "end": end, "inline": inline, "test": test}
+            )
             if top_level():
                 found["starts"].append(line(first))
             if inline and index + 2 in forward:
@@ -502,3 +536,201 @@ def _comment_rows(text, starts):
         if kind in ("comment", "doc") and re.search(r"(?i)\bsafety\b", body):
             safety_rows.update(rows)
     return doc_rows, safety_rows
+
+
+def name_style(name):
+    """Classify a Rust name as util.name_case does, reading a raw identifier (r#type) as its bare word."""
+    return name_case(name.removeprefix("r#"))
+
+
+def in_spans(line, spans):
+    """True when the line lies inside one of the (first line, last line) spans."""
+    return any(first <= line <= last for first, last in spans)
+
+
+def is_foreign(function):
+    """True for a function whose name another language's interface decides: declared in an extern
+    block, or exported with extern or #[no_mangle]."""
+    declared_only = function["body"] is None and not function["scope"].startswith("trait ")
+    return declared_only or "extern" in function["qualifiers"] or "no_mangle" in function["attributes"]
+
+
+def local_names(code, starts, found):
+    """Yield (name, line) for the parameters and the let and for bindings outside test code.
+
+    A capitalised word after let is read as a pattern that names a constant or a variant, not as a
+    new variable, because that is what it nearly always is.
+    """
+    spans = found["test_spans"]
+    for function in found["functions"]:
+        if not function["test"] and not is_foreign(function):
+            for name, _, line in function["typed_params"]:
+                yield name, line
+    for pattern in (LET, FOR):
+        for match in pattern.finditer(code):
+            name, line = match.group(1), line_of(starts, match.start(1))
+            if is_name(name) and not name[:1].isupper() and not in_spans(line, spans):
+                yield name, line
+    for match in LET_TUPLE.finditer(code):
+        line = line_of(starts, match.start(1))
+        for part in match.group(1).split(","):
+            name = part.replace("mut ", "").replace("ref ", "").strip()
+            if is_name(name) and not name[:1].isupper() and not in_spans(line, spans):
+                yield name, line
+
+
+def type_style(name):
+    """Classify a type name: PascalCase, snake_case or other. A lone capitalised word is PascalCase."""
+    bare = name.removeprefix("r#").strip("_")
+    if "_" in bare:
+        return "snake_case" if bare.islower() else "other"
+    return "snake_case" if bare.islower() else "PascalCase" if bare[:1].isupper() else "other"
+
+
+def constant_style(name):
+    """Classify a constant's name: UPPER_SNAKE, same_as_variables or other."""
+    bare = name.removeprefix("r#").strip("_")
+    if bare.upper() == bare and bare.lower() != bare:
+        return "UPPER_SNAKE"
+    return "same_as_variables" if bare.lower() == bare else "other"
+
+
+def public_functions(found):
+    """Return the functions a crate's users can call: those marked pub and the methods of a pub trait."""
+    traits = [kind for kind in found["types"] if kind["kind"] == "trait" and kind["vis"] == "pub"]
+    public_traits = {f"trait {kind['name']}" for kind in traits}
+    return [
+        function
+        for function in found["functions"]
+        if not function["test"] and (function["vis"] == "pub" or function["scope"] in public_traits)
+    ]
+
+
+def relative_to_file(path, line, found):
+    """Return a use path as the file's own module would write it, or '' for one that stays in the file.
+
+    A use inside an inline module is rewritten so that self and super count from the file: in
+    'mod tests { use super::helper; }' the path names something in this file, not in its parent.
+    A first segment that is a module declared in this file is a path through self.
+    """
+    inside = [m["name"] for m in found["mods"] if m["inline"] and m["line"] <= line <= m["end"]]
+    parts = path.split("::")
+    if parts[0] == "self":
+        parts = ["self"] + inside + parts[1:]
+    elif parts[0] == "super":
+        while parts and parts[0] == "super" and inside:
+            parts, inside = parts[1:], inside[:-1]
+        if not parts or parts[0] != "super":
+            parts = ["self"] + inside + parts
+    elif parts[0] in {m["name"] for m in found["mods"]} | {kind["name"] for kind in found["types"]}:
+        parts = ["self"] + parts  # 'use Kind::*' brings in the variants of an enum of this file
+    elsewhere = {m["name"] for m in found["mods"] if not m["inline"]}
+    if parts[0] == "self" and (len(parts) < 2 or parts[1] not in elsewhere):
+        return ""  # everything self names, other than a module kept in its own file, is in this file
+    return "::".join(parts)
+
+
+def module_of(path):
+    """Return a use path cut down to the module it reaches into: crate::read for crate::read::Fused.
+
+    Modules are written in lower case and types with a capital, so the path ends before the first
+    capitalised segment or '*'. A path that ends in a function keeps the function; the module
+    graph looks for the longest module it can find at the front of the path, so that is harmless.
+    """
+    parts = path.split("::")
+    kept = next((i for i, part in enumerate(parts) if part[:1].isupper() or part == "*"), len(parts))
+    return "::".join(parts[: max(kept, 1)])
+
+
+def imports(found):
+    """Return the modules a file uses, test code left out.
+
+    A path into the crate itself is kept down to its module, as the file's module would write it;
+    a path into another crate is cut to the crate's name.
+    """
+    out = set()
+    for path, line in found["uses"]:
+        if in_spans(line, found["test_spans"]):
+            continue
+        own = relative_to_file(path, line, found)
+        if own:
+            out.add(module_of(own) if own.split("::")[0] in OWN_PATHS else own.split("::")[0])
+    return sorted(out)
+
+
+def outline_symbols(found):
+    """Return one short line per module, type, trait implementation and function, for the repo outline.
+
+    What draws a module's boundary comes first: its traits, then its other types.
+    """
+    live = [kind for kind in found["types"] if not kind["test"]]
+    symbols = [f"mod {m['name']}" for m in found["mods"] if not m["test"]]
+    for wanted in (True, False):
+        for kind in live:
+            if (kind["kind"] == "trait") == wanted:
+                symbols.append(f"{'pub ' if kind['vis'] == 'pub' else ''}{kind['kind']} {kind['name']}")
+    spans = found["test_spans"]
+    symbols += [
+        f"impl {block['trait']} for {block['target']}"
+        for block in found["impls"]
+        if block["trait"] and block["target"] and not in_spans(block["line"], spans)
+    ]
+    for function in found["functions"]:
+        if function["test"] or function["in_macro"]:
+            continue
+        owner = function["scope"].partition(" ")
+        if owner[0] in ("", "mod"):
+            symbols.append(f"fn {function['name']}({', '.join(function['params'])})")
+        elif owner[0] == "impl" and function["vis"] == "pub":
+            symbols.append(f"fn {owner[2]}::{function['name']}({', '.join(function['params'])})")
+    return list(dict.fromkeys(symbols))
+
+
+def measure(text, path=""):
+    """Measure one Rust file. Returns None for a file whose brackets do not pair, else a dict with:
+
+      answers         [(question id, option, line, anchor)]
+      function_lines  the length in lines of every function that has a body
+      symbols         one line per declaration, for the repo outline
+      imports         what the file uses from other modules and crates
+
+    Names are judged in code that is not test code and whose names the team chose: a function
+    declared for another language's interface keeps that interface's name.
+    """
+    found = scan(text)
+    if not found["balanced"]:
+        return None
+    code, starts = mask(text, "rust"), line_starts(text)
+    see, answers = tally()
+    for function in found["functions"]:
+        style = name_style(function["name"])
+        if not function["test"] and not is_foreign(function) and style != "neutral":
+            option = style if style in ("snake_case", "camelCase", "PascalCase") else "other"
+            see("NAM-01", option, function["line"], function["name"])
+    for name, line in local_names(code, starts, found):
+        style = name_style(name)
+        if len(name.strip("_")) > 1 and style != "neutral":
+            see("NAM-02", style if style in ("snake_case", "camelCase") else "other", line, name)
+    for kind in found["types"]:
+        if not kind["test"] and "repr(C)" not in kind["attributes"]:
+            see("NAM-03", type_style(kind["name"]), kind["line"], kind["name"])
+    for value in found["values"]:
+        if not value["test"]:
+            see("NAM-04", constant_style(value["name"]), value["line"], value["name"])
+    public = public_functions(found)
+    documented = [(f["line"], f["name"]) for f in public if f["doc"]]
+    found_answers = answers() + coverage("DOC-01", [(f["line"], f["name"]) for f in public], documented)
+    tests_here = [m for m in found["mods"] if m["test"] and m["inline"]]
+    if tests_here and file_role(path, "rust") != "test":
+        found_answers.append(("TST-01", "in_source_file", tests_here[0]["line"], f"mod {tests_here[0]['name']}"))
+    return {
+        "answers": found_answers,
+        "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
+        "symbols": outline_symbols(found),
+        "imports": imports(found),
+    }
+
+
+def plain_file_name(path):
+    """Return the path as it is: cargo gives no file-name ending a meaning that hides a team's choice."""
+    return path

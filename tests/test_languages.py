@@ -1,6 +1,7 @@
 """Reading C, C++, Go and Rust: the lexers that find comments and literals, and what is built on them."""
 
 import csv
+import json
 import shutil
 import tempfile
 import unittest
@@ -961,6 +962,146 @@ class RustScanTest(unittest.TestCase):
         self.assertEqual(self.found["crate_attrs"], ["forbid(unsafe_code)", "warn(missing_docs)"])
         # an unsafe function is not an unsafe block; the second block says why above it
         self.assertEqual(self.found["unsafe_blocks"], [(62, False), (69, True)])
+
+
+NAMES_RS = """//! Order store.
+use crate::model::Order;
+use super::codec::{self, Frame};
+use serde::Deserialize;
+use self::State::*;
+
+pub const MAX_ROWS: usize = 10;
+const defaultLimit: usize = 3;
+static retry_count: u32 = 0;
+
+pub struct RowBuffer;
+struct row_cache;
+#[repr(C)]
+pub struct ffi_header { len: u32 }
+pub enum State { Idle }
+
+extern "C" {
+    fn ZSTD_compress(dst: *mut u8) -> usize;
+}
+
+#[no_mangle]
+pub extern "C" fn storeOpen(pathPtr: *const u8) -> i32 { 0 }
+
+/// Loads the records.
+pub fn load_records(file_name: &str, maxRows: usize) -> Vec<Order> {
+    let row_count = 0;
+    let mut firstRow = None;
+    let Some(head) = firstRow else { return vec![] };
+    let (left_half, rightHalf) = (1, 2);
+    for next_row in 0..row_count {}
+    vec![]
+}
+
+pub fn saveAll() {}
+fn close() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fixtureName: &str = "x";
+
+    #[test]
+    fn loadsNothing_whenEmpty() {
+        let badName = 1;
+    }
+}
+"""
+
+
+class RustMeasureTest(Tmp):
+    def options(self, text, path="src/store.rs"):
+        found = {}
+        for qid, option, line, anchor in lang_rust.measure(text, path)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def test_names_are_judged_where_the_team_chose_them(self):
+        found = self.options(NAMES_RS)
+        # storeOpen and ZSTD_compress belong to a C interface, close is one word, and tests are not judged
+        self.assertEqual(found["NAM-01"], {"snake_case": (25, "load_records"), "camelCase": (34, "saveAll")})
+        self.assertEqual(found["NAM-02"], {"snake_case": (25, "file_name"), "camelCase": (25, "maxRows")})
+        # a struct laid out for C keeps its C name
+        self.assertEqual(found["NAM-03"], {"PascalCase": (11, "RowBuffer"), "snake_case": (12, "row_cache")})
+        self.assertEqual(
+            found["NAM-04"],
+            {"UPPER_SNAKE": (7, "MAX_ROWS"), "other": (8, "defaultLimit"), "same_as_variables": (9, "retry_count")},
+        )
+
+    def test_local_variables_are_read_from_let_and_for(self):
+        body = "fn run() {\n    let firstRow = 1;\n    let (a_b, cD) = (1, 2);\n    for nextRow in 0..2 {}\n}\n"
+        self.assertEqual(self.options(body)["NAM-02"], {"camelCase": (2, "firstRow"), "snake_case": (3, "a_b")})
+        # a pattern names a variant or a constant; it declares no variable of that name
+        patterns = "fn run(x: Option<u8>) {\n    let Some(inner) = x else { return };\n    let MaxValue = 3;\n}\n"
+        self.assertNotIn("NAM-02", self.options(patterns))
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        for text in (NAMES_RS, STORE_RS):
+            lines = text.splitlines()
+            for qid, option, line, anchor in lang_rust.measure(text, "src/store.rs")["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_documentation_is_counted_over_what_users_can_call(self):
+        self.assertEqual(self.options(NAMES_RS)["DOC-01"], {"some": (25, "load_records")})
+        # the methods of a pub trait are public whether or not they say pub; those of an impl are not
+        self.assertEqual(self.options(STORE_RS)["DOC-01"], {"some": (37, "load")})
+        private = "trait Load {\n    fn load(&self);\n}\npub(crate) fn helper() {}\n"
+        self.assertNotIn("DOC-01", self.options(private))
+        self.assertEqual(self.options("pub fn run() {}\n")["DOC-01"], {"none": (0, "")})
+
+    def test_tests_inside_a_source_file_are_reported(self):
+        self.assertEqual(self.options(NAMES_RS)["TST-01"], {"in_source_file": (38, "mod tests")})
+        self.assertNotIn("TST-01", self.options("pub fn run() {}\n"))
+        # a file that is itself a test file is placed by where it lies, not by a module inside it
+        self.assertNotIn("TST-01", self.options(NAMES_RS, "tests/store.rs"))
+
+    def test_function_lengths_symbols_and_imports(self):
+        measured = lang_rust.measure(NAMES_RS, "src/store.rs")
+        self.assertEqual(measured["function_lines"], [1, 8, 1, 1, 3])
+        # a path into the crate is cut to its module; one that stays in the file, or in test code, is left out
+        self.assertEqual(measured["imports"], ["crate::model", "serde", "super::codec"])
+        symbols = lang_rust.measure(STORE_RS, "src/store.rs")["symbols"]
+        self.assertEqual(symbols[:3], ["mod wire", "pub trait Load", "pub struct Store"])
+        self.assertIn("impl Load for Store", symbols)
+        self.assertIn("fn Store::new(name, _)", symbols)
+        self.assertNotIn("fn loads_an_order()", symbols)
+
+    def test_a_use_inside_an_inline_module_is_read_from_the_file(self):
+        inner = "    use super::wire::Frame;\n    use super::super::codec;\n    use self::x;\n"
+        text = "mod wire;\nmod inner {\n" + inner + "}\n"
+        self.assertEqual(lang_rust.measure(text, "src/a.rs")["imports"], ["self::wire", "super::codec"])
+
+    def test_a_file_whose_brackets_do_not_pair_is_not_measured(self):
+        self.assertIsNone(lang_rust.measure("fn run() {\n    let x = (1;\n", "src/a.rs"))
+
+    def test_a_rust_repo_is_measured_by_script_and_the_language_settles_what_it_settles(self):
+        files = {"src/store.rs": NAMES_RS, "src/lib.rs": STORE_RS, "tests/api.rs": "fn helper() {}\n"}
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        script = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["lang"] == "rust"]
+        self.assertLessEqual({"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}, {a["qid"] for a in script})
+        placed = {(a["path"], a["option"]) for a in script if a["qid"] == "TST-01"}
+        self.assertEqual(
+            placed,
+            {("src/store.rs", "in_source_file"), ("src/lib.rs", "in_source_file"), ("tests/api.rs", "separate_tree")},
+        )
+        calls = [call for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "rust"]
+        asked = {qid for call in calls for qid in call["qids"]}
+        self.assertFalse(asked & {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "TST-01"})
+        self.assertFalse(asked & {"TYP-01", "TYP-05", "NAM-08", "DEP-03", "STR-02", "ERR-09"})
+        self.assertTrue(asked)  # the questions that need reading are still put to the model
+        standard = (work / "out" / "CODING_STANDARD.md").read_text()
+        self.assertIn("| rust | STR-02 How deep is inheritance? | Rust has no inheritance", standard)
+        metrics = json.loads((work / "metrics" / "a.json").read_text())["languages"]["rust"]
+        self.assertEqual(metrics["unparsed"], 0)
+        self.assertGreater(metrics["function_lines_median"], 0)
 
 
 class CommentsTest(unittest.TestCase):

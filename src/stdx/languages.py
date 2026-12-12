@@ -1,13 +1,13 @@
 """What stdx can read in each language without a model. Stages ask here, not the language modules."""
 
-from . import lang_go
+from . import lang_go, lang_rust
 from .lang_c import MEASURED as C_MEASURED, measure_c
 from .lang_python import MEASURED as PYTHON_MEASURED, chunk_python, mask_python, measure_python
 from .lang_python import import_graph as python_import_graph
 from .lexing import TOKENS, code_lines
 
 # languages read by a module with the full set of functions: measure, MEASURED and DECIDED
-READERS = {"go": lang_go}
+READERS = {"go": lang_go, "rust": lang_rust}
 
 
 def masked_lines(lang, text):
@@ -56,7 +56,7 @@ def plain_file_name(lang, path):
 def chunk(lang, text, max_tokens):
     """Split a large file at its declarations. Returns (header_end, spans), or None for a language
     with no reader; the caller then cuts by line count."""
-    if lang in READERS:
+    if lang in READERS and hasattr(READERS[lang], "chunk"):
         return READERS[lang].chunk(text, max_tokens)
     return chunk_python(text, max_tokens) if lang == "python" else None
 

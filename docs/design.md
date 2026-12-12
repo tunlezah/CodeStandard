@@ -92,11 +92,12 @@ and avoid-pattern hits in them are counted separately.
 | NAM-01 to NAM-04 naming case | Python | `ast` |
 | NAM-01, NAM-03, NAM-04 naming case | C and C++ | Conservative regex for function names, type declarations and `#define` names |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | Go | `lang_go.py`: declarations read from the tokens of `lexing.py`, checked against `go/parser` |
+| NAM-01 to NAM-04 naming, DOC-01 doc comment coverage, TST-01 tests inside a source file | Rust | `lang_rust.py`: items read from the tokens of `lexing.py`, checked against `syn`. Test code, and names that a C interface decides, are not judged. |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
 | DEP-05 version pinning | Python | `requirements*.txt` at the repo root |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
-| Function length | Go | `lang_go.py` |
+| Function length | Go, Rust | `lang_go.py`, `lang_rust.py` |
 | GO-01 to GO-17: initialisms, receiver names, error wrapping and comparison, panics, context placement, named results, init, `any`, logging package, goroutine waiting, unsafe and cgo, test package, assertion library, test names, vendoring, replace directives | Go | `pack_go.py`, from the declarations, the blanked code, the imports and `go.mod` |
 | NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
 | DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
@@ -111,6 +112,10 @@ reader lists these as `DECIDED`, with the reason. Such a question is not asked o
 script answer, and is listed in Appendix A of the standard. For Go, names are judged by their word
 breaks, not their first letter, which only says whether the name is exported; and file-name endings
 the go tool reads, such as `_test` and `_linux_amd64`, are set aside before a file name is judged.
+Rust settles six: types are always declared, a binding is immutable unless marked `mut`, an item is
+private unless marked `pub`, a module exports only what it marks, there is no inheritance, and a value
+is released when its owner goes out of scope. A Rust file whose brackets do not pair is not valid Rust;
+it is counted as unparsed and gets no script answer.
 C/C++ local-variable naming (NAM-02) and all other language packs remain unmeasured until validated.
 
 ## Finding what the team avoids

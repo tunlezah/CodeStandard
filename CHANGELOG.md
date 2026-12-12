@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Rust is measured by script: function, variable, type and constant naming (NAM-01 to NAM-04), doc comment
+  coverage of public functions and of the methods of public traits (DOC-01), function length, and an outline
+  of modules, traits, types, trait implementations and functions for the architecture lens, with the modules
+  each file uses. Test code is not judged, and neither are names a C interface decides (`extern` functions,
+  `#[no_mangle]`, `#[repr(C)]`). Before, the model was asked all of these.
+- A Rust file with a `#[cfg(test)]` module answers TST-01 with `in_source_file`. Tests written inside source
+  files used to go unseen. (Part of backlog item 41.)
+- Rust settles six questions itself, which are no longer asked: type annotations, marking immutability, marking
+  private members, marking a module's interface, inheritance depth and releasing resources.
 - Added `stdx.lang_rust`, which reads a Rust file's items: functions with their visibility, parameters,
   return type, the `impl`, `trait` or `mod` they sit in and their line span; structs, enums, unions and
   traits with fields, variants and derives; constants, statics, modules, impl blocks with their trait, every
