@@ -3,7 +3,7 @@
 import re
 from collections import Counter, defaultdict
 
-from .util import est_tokens, window_chunks
+from .util import est_tokens, split_lines, window_chunks
 
 MARKER = re.compile(r"\b(?:TODO|FIXME|HACK)\b|\bXXX(?=[:(\s])")
 # what makes a marker traceable: a name in brackets, a handle, an issue number, a ticket key or a link
@@ -103,7 +103,7 @@ def chunk_at(lines, header_end, starts, max_tokens, hard=()):
 def comment_rows(found_comments):
     """Yield (line number, text) for every line of every comment; found_comments is lexing.comments()."""
     for _, first, _, body in found_comments:
-        for offset, row in enumerate(body.splitlines()):
+        for offset, row in enumerate(split_lines(body)):
             yield first + offset, row
 
 

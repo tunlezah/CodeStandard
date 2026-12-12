@@ -5,7 +5,7 @@ import tomllib
 
 from .inventory import git, is_git
 from .lang_common import tally
-from .util import regular_files, safe_read_text
+from .util import regular_files, safe_read_text, split_lines
 
 DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
@@ -94,7 +94,7 @@ def key_line(text, name):
     own_table = re.compile(rf"\s*\[[^\]]*dependencies\.{quoted}\]")
     key = re.compile(rf"\s*{quoted}\s*[=.]")
     in_dependencies = False
-    for number, row in enumerate(text.splitlines(), 1):
+    for number, row in enumerate(split_lines(text), 1):
         if own_table.match(row):
             return number
         if row.lstrip().startswith("["):

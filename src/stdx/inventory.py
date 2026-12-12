@@ -20,6 +20,7 @@ from .util import (
     repo_file,
     safe_read_text,
     sha256_bytes,
+    split_lines,
     write_json,
 )
 
@@ -170,7 +171,7 @@ def header_lines(text):
     C++ helpers there and still be a C header.
     """
     kept, cpp_only, stack = [], [], []
-    for line in mask(text, "c").splitlines():
+    for line in split_lines(mask(text, "c")):
         match = CONDITIONAL.match(line)
         if match:
             word, rest = match.groups()
@@ -364,7 +365,7 @@ def classify_files(cfg, root, paths, changes=None, cutoff=None):
                 text = data.decode("utf-8", errors="replace")
                 if ext == ".h":
                     entry["lang"] = header_language(text, beside[rel.rpartition("/")[0]])
-                lines = text.splitlines()
+                lines = split_lines(text)
                 entry["lines"], entry["tokens"] = len(lines), est_tokens(text)
                 head_text = "\n".join(lines[:5]).lower()
                 if lines and lines[0].strip() == "version https://git-lfs.github.com/spec/v1":

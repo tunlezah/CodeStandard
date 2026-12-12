@@ -9,8 +9,10 @@ depth count for Rust's nested block comments.
 import re
 from bisect import bisect_right
 
-# characters that end a line for str.splitlines(); blanking keeps them, so line numbers stay true
-LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85  "
+from .util import NEWLINE, split_lines
+
+# characters that end a line (util.NEWLINE); blanking keeps them, so line numbers stay true
+LINE_ENDS = "\n\r"
 
 # C and C++. A line comment runs on over a backslash-newline. A raw string R"tag( ... )tag" ends
 # only at its own tag, which may hold a quote: R"""( ... )""". A number is matched so that the digit
@@ -139,17 +141,13 @@ def skip_group(toks, index):
 
 
 def code_lines(text, lang):
-    """Return the file's lines with comments and literals blanked, one for each of text.splitlines()."""
-    return mask(text, lang).splitlines()
+    """Return the file's lines with comments and literals blanked, one for each of split_lines(text)."""
+    return split_lines(mask(text, lang))
 
 
 def line_starts(text):
-    """Return the offset at which each line of text.splitlines() begins."""
-    starts, offset = [], 0
-    for line in text.splitlines(keepends=True):
-        starts.append(offset)
-        offset += len(line)
-    return starts or [0]
+    """Return the offset at which each line of split_lines(text) begins."""
+    return [0] + [match.end() for match in NEWLINE.finditer(text) if match.end() < len(text)]
 
 
 def line_of(starts, offset):

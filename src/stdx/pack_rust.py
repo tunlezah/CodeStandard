@@ -16,6 +16,7 @@ from collections import defaultdict
 from .inventory import file_role
 from .lang_common import BOOLEAN_PREFIX, banner_answers, coverage, in_spans, marker_answers, tally
 from .lexing import comments, line_of, skip_group
+from .util import split_lines
 
 MEASURED = {f"RS-{number:02d}" for number in range(1, 26)} | {
     "NAM-07", "DOC-07", "DOC-09", "DOC-10", "SEC-06", "ERR-08", "TYP-02", "TYP-10", "DEP-01", "TST-06",
@@ -493,7 +494,7 @@ def measure(found, code, text, starts, path, public, foreign):
     crate can call and of those declared for another language's interface.
     """
     record, answers = tally()
-    toks, lines, rows = found["toks"], text.splitlines(), code.splitlines()
+    toks, lines, rows = found["toks"], split_lines(text), split_lines(code)
     places, seen = token_places(toks), set()
     test_file = file_role(path, "rust") == "test"
     found_comments = comments(text, "rust")
@@ -616,7 +617,7 @@ def crate_lints(path, text, found, manifests):
 
     Returns [(path, question id, option, line, anchor)], the path being the file the level was read from.
     """
-    lines, settings = text.splitlines(), lint_settings(found["crate_attrs"])
+    lines, settings = split_lines(text), lint_settings(found["crate_attrs"])
 
     def level(tool, lint):
         """Return (level, file, line, anchor) for one lint: the root file's attribute first, then the manifest."""

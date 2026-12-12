@@ -11,7 +11,7 @@ from . import pack_go
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, comments, line_of, line_starts, mask, skip_group
-from .util import safe_read_text
+from .util import safe_read_text, split_lines
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | pack_go.MEASURED
@@ -347,7 +347,7 @@ def doc_lines(text):
 
     Lines that only instruct a tool, such as //go:generate, are not documentation.
     """
-    lines = text.splitlines()
+    lines = split_lines(text)
     owned = {}
     for _, first, last, body in comments(text, "go"):
         whole_lines = not lines[first - 1][: lines[first - 1].find(body[:2])].strip()
@@ -466,7 +466,7 @@ def chunk(text, max_tokens):
     60 lines; it is shown again above every later chunk so each chunk reads on its own. A chunk
     starts at a declaration's documentation comment, never inside a function.
     """
-    found, lines, code = scan(text), text.splitlines(), code_lines(text, "go")
+    found, lines, code = scan(text), split_lines(text), code_lines(text, "go")
 
     def with_comment(line):
         """Return the first line of the comment block that sits directly above a declaration line."""

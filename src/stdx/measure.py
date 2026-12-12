@@ -7,7 +7,17 @@ from pathlib import Path
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
 from .languages import decided, import_graph, measure, measured, plain_file_name, repo_answers, repo_context
-from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
+from .util import (
+    est_tokens,
+    log,
+    name_case,
+    percentile,
+    safe_read_text,
+    split_lines,
+    write_json,
+    write_jsonl,
+    write_text,
+)
 
 # questions answered by script for every language
 MEASURED_ALL = {"NAM-05", "TST-01"}
@@ -66,7 +76,7 @@ def pinning_answers(root):
         if text is None:
             continue  # a link, or not a regular file: never read
         seen = Counter()
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(split_lines(text), 1):
             spec = line.split("#")[0].strip()
             if not spec or spec.startswith("-"):
                 continue
@@ -225,7 +235,7 @@ def measure_repo(ctx, inv):
     contexts = file_contexts(root, code)
     for f in code:
         text = safe_read_text(root, f["path"]) or ""
-        lines = text.splitlines()
+        lines = split_lines(text)
         one = file_stats(lines, f["lang"])
         agg = stats[f["lang"]]
         agg["files"] += 1

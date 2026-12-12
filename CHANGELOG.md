@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- stdx numbers source lines as compilers, editors and Python's `ast` do: a line ends only at `\n`, `\r\n`
+  or `\r`. It split lines with `str.splitlines()`, which also breaks at a form feed, a vertical tab,
+  `\x1c` to `\x1e`, `\x85` and the Unicode line and paragraph separators, so in a file holding one of
+  them the line a C, C++, Go or Rust answer cited, the lines a chunk showed the model and the masked lines
+  the avoid search read all came after the place meant. A Python answer cited the right line from `ast`,
+  but the text shown for it was taken from a later one. Form feeds between sections are common in C
+  sources and in older Python.
 - The C++ lexer reads two kinds of literal as clang does. A raw string whose tag holds a quote,
   `R"""( ... )"""`, was read as an empty string and then code, so a bracket in its text went unpaired
   and the reader left the file unread: matplotlib's `ft2font_wrapper.cpp` is one. A literal with a suffix, `"x"_a`, `"text"sv` or

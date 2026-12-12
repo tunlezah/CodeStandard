@@ -14,7 +14,7 @@ from .inventory import file_role
 from .lang_common import chunk_at, coverage, in_spans, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
-from .util import est_tokens, name_case, safe_read_text
+from .util import est_tokens, name_case, safe_read_text, split_lines
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"} | pack_rust.MEASURED
@@ -209,7 +209,7 @@ def scan(text):
     forward, backward = pair_brackets(toks)
     brackets = sum(1 for tok in toks if tok[0] in OPENERS or tok[0] in OPENERS.values())
     starts = line_starts(text)
-    lines, code_only = text.splitlines(), _blank_lines(text)
+    lines, code_only = split_lines(text), _blank_lines(text)
     doc_rows, safety_rows, comment_rows = _comment_rows(text, starts)
     found = {key: [] for key in ("functions", "types", "values", "mods", "impls", "uses", "macros")}
     found.update(crate_attrs=[], unsafe_blocks=[], test_spans=[], starts=[], balanced=brackets == 2 * len(backward))
@@ -576,7 +576,7 @@ def _blank_lines(text):
         out.append("".join(char if char in "\n\r" else " " for char in text[start:end]))
         pos = end
     out.append(text[pos:])
-    return "".join(out).splitlines()
+    return split_lines("".join(out))
 
 
 def _comment_rows(text, starts):
@@ -812,7 +812,7 @@ def test_spans(text):
     Only a #[cfg(test)] module at the top level of the file counts. A lone #[test] function among
     other code stays with that code: cutting it out would leave a unit of a few lines.
     """
-    return module_spans(scan(text), text.splitlines(), code_lines(text, "rust"))
+    return module_spans(scan(text), split_lines(text), code_lines(text, "rust"))
 
 
 def chunk(text, max_tokens):
@@ -824,7 +824,7 @@ def chunk(text, max_tokens):
     too large for one chunk is cut at the items inside it, so a chunk never starts inside a function
     unless one function is larger than a chunk. A test module never shares a chunk with other code.
     """
-    found, lines, code = scan(text), text.splitlines(), code_lines(text, "rust")
+    found, lines, code = scan(text), split_lines(text), code_lines(text, "rust")
     header_end = min(found["header_end"], 60)
     tops = sorted({comment_top(lines, code, line) for line in found["starts"]})
     cuts, hard = set(tops), set()

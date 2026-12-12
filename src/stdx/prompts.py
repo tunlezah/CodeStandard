@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from .config import LENS_NAMES
-from .util import fill, read_text, redact_secrets, safe_read_text
+from .util import fill, read_text, redact_secrets, safe_read_text, split_lines
 
 DATA_TAG = re.compile(r"<(/?)unit-data")
 _line_cache = {}
@@ -23,7 +23,7 @@ def file_lines(ctx, repo, path):
             text = read_text(source) if source.exists() else ""
         else:
             text = safe_read_text(ctx.repo(repo)["path"], path) or ""
-        _line_cache[key] = text.splitlines()
+        _line_cache[key] = split_lines(text)
     return _line_cache[key]
 
 

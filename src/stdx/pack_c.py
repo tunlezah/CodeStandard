@@ -13,6 +13,7 @@ from .inventory import file_role
 from .lang_cfamily import TYPE_WORDS, is_macro_name
 from .lang_common import BOOLEAN_PREFIX, banner_answers, comment_rows, marker_answers, tally
 from .lexing import comments, line_of
+from .util import split_lines
 
 MEASURED = {f"C-{number:02d}" for number in range(1, 25)} | {
     "NAM-07", "DOC-02", "DOC-07", "DOC-09", "SEC-06", "ERR-08", "TYP-02", "TYP-06", "TYP-08", "TYP-10", "DEP-04",
@@ -521,7 +522,7 @@ def doc_formats(found, found_comments, see):
             continue
         marked = body.startswith(("/*!", "///", "//!")) or (body.startswith("/**") and not body.startswith("/***"))
         option = "javadoc_doxygen" if marked or DOXYGEN.search(body) else "plain_prose"
-        see("DOC-02", option, first, body.splitlines()[0].strip()[:40])
+        see("DOC-02", option, first, split_lines(body)[0].strip()[:40])
 
 
 def suppressions(found_comments, text, starts, see):
@@ -588,7 +589,7 @@ def measure(found, text, starts, path, context):
     see, answers = tally()
     code = without_directives(found["code"])
     found_comments = comments(text, "c")
-    first_code_line = next((n for n, row in enumerate(found["code"].splitlines(), 1) if row.strip()), 1)
+    first_code_line = next((n for n, row in enumerate(split_lines(found["code"]), 1) if row.strip()), 1)
     bodies = sorted((f["body"][0], f) for f in found["functions"] if f["body"])
     openings = [opening for opening, _ in bodies]
 
@@ -597,7 +598,7 @@ def measure(found, text, starts, path, context):
         index = bisect_right(openings, offset) - 1
         return bodies[index][1] if index >= 0 and offset < bodies[index][1]["body"][1] else None
 
-    lines = text.splitlines()
+    lines = split_lines(text)
     typed = [(name, kind, at) for f in found["functions"] for (name, kind), at in zip(f["params"], f["param_lines"])]
     typed = sorted(typed + [field for kind in found["types"] for field in kind["fields"]], key=lambda item: item[2])
     constants = {name for kind in found["types"] for name, _ in kind["enumerators"]} | context["constants"]

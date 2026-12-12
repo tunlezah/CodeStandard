@@ -8,7 +8,7 @@ from pathlib import Path
 from .inventory import classify_files
 from .languages import decided
 from .measure import is_script_measured, script_answers
-from .util import any_glob, md_text, read_json, regular_files, safe_read_text, write_json, write_text
+from .util import any_glob, md_text, read_json, regular_files, safe_read_text, split_lines, write_json, write_text
 
 FORMAT_VERSION = 1
 STRENGTHS = {"must", "should", "may"}
@@ -298,7 +298,7 @@ def _check_python(repo, path, check, params):
             )
         findings.extend(
             (number, f"line has {len(line)} characters; limit is {limit}")
-            for number, line in enumerate(text.splitlines(), 1)
+            for number, line in enumerate(split_lines(text), 1)
             if len(line) > limit
         )
     elif check == "python_function_snake_case":

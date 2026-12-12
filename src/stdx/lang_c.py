@@ -7,7 +7,7 @@ from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
 from .lexing import code_lines, comments, line_starts, mask
-from .util import name_case, regular_files, safe_read_text
+from .util import name_case, regular_files, safe_read_text, split_lines
 
 # what a node of the include graph is: a .c file with its header, or a file alone
 GRAPH_UNIT = "modules"
@@ -39,7 +39,7 @@ OPENS_GROUP = re.compile(r"\s*#\s*if(?:n?def)?\b")
 
 def trailing_comment_lines(text):
     """Return the lines on which a comment begins after code: 'int order_count(void); /* how many */'."""
-    lines = text.splitlines()
+    lines = split_lines(text)
     found = set()
     for _, first, _, body in comments(text, "c"):
         row = lines[first - 1]
@@ -273,7 +273,7 @@ def chunk(text, max_tokens, lang="c"):
     found = scan(text, lang)
     if not found["balanced"]:
         return None
-    lines, code = text.splitlines(), code_lines(text, lang)
+    lines, code = split_lines(text), code_lines(text, lang)
     first_body = min((f["line"] for f in found["functions"] if f["body"]), default=len(lines) + 1)
     header_end = min(max((i["line"] for i in found["includes"] if i["line"] < first_body), default=0), 60)
     starts = [declaration_top(lines, code, line) for line in found["starts"]]

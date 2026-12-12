@@ -13,6 +13,7 @@ from .inventory import file_role
 from .lang_cfamily import ANGLE_CLOSE, ANGLE_OPEN, OPENERS, is_macro_name, is_word
 from .lang_common import BOOLEAN_PREFIX, banner_answers, comment_rows, marker_answers, tally
 from .lexing import comments, line_of
+from .util import split_lines
 
 MEASURED = {f"CPP-{number:02d}" for number in range(1, 16)} | {
     "STR-01", "STR-02", "ERR-02", "NAM-07", "DOC-02", "DOC-07", "DOC-09", "SEC-06", "ERR-08", "TYP-02", "TYP-06",
@@ -483,10 +484,10 @@ def measure(found, text, starts, path, context, header):
     see, answers = tally()
     toks = found["toks"]
     code = pack_c.without_directives(found["code"])
-    lines = text.splitlines()
+    lines = split_lines(text)
     words = token_index(toks, starts)
     found_comments = comments(text, "cpp")
-    first_code_line = next((n for n, row in enumerate(found["code"].splitlines(), 1) if row.strip()), 1)
+    first_code_line = next((n for n, row in enumerate(split_lines(found["code"]), 1) if row.strip()), 1)
     table = {**context["classes"], **class_table(found)}
     header_guard(found, text, starts, header, see)
     aliases(found, see)
