@@ -186,13 +186,11 @@ def multiplies(text):
     return False
 
 
-def header_guard(found, text, starts, path, see):
-    """C-01: is a header guarded by #ifndef, by #pragma once, or not at all?"""
-    if not path.endswith(".h"):
-        return
+def header_guard(found, text, starts, see, qid="C-01"):
+    """C-01: is a header guarded by #ifndef, by #pragma once, or not at all? qid names the question asked."""
     guard = GUARD_LINE.search(text) if found["guard"] else None
     option = {"ifndef": "ifndef_guard", "pragma_once": "pragma_once"}.get(found["guard"], "no_guard")
-    see("C-01", option, line_of(starts, guard.start()) if guard else 0, guard.group().strip() if guard else "")
+    see(qid, option, line_of(starts, guard.start()) if guard else 0, guard.group().strip() if guard else "")
 
 
 def gotos(code, starts, see):
@@ -203,12 +201,12 @@ def gotos(code, starts, see):
         see("C-02", "cleanup_label" if cleanup else "other_jumps", line_of(starts, match.start()), f"goto {label}")
 
 
-def string_copies(code, starts, see):
-    """C-03: is an unbounded string function called, or only the bounded ones?"""
+def string_copies(code, starts, see, qid="C-03"):
+    """C-03: is an unbounded string function called, or only the bounded ones? qid names the question asked."""
     for names, option in ((UNBOUNDED, "unbounded"), (BOUNDED, "bounded_only")):
         first = next(calls(code, names), None)
         if first:
-            see("C-03", option, line_of(starts, first[1]), first[0])
+            see(qid, option, line_of(starts, first[1]), first[0])
             return
 
 
@@ -604,7 +602,8 @@ def measure(found, text, starts, path, context):
     typed = sorted(typed + [field for kind in found["types"] for field in kind["fields"]], key=lambda item: item[2])
     constants = {name for kind in found["types"] for name, _ in kind["enumerators"]} | context["constants"]
     known_types = {alias["name"] for alias in found["typedefs"]} | context["type_names"]
-    header_guard(found, text, starts, path, see)
+    if path.endswith(".h"):
+        header_guard(found, text, starts, see)
     comment_forms(found_comments, see)
     pointer_stars(code, starts, see)
     suppressions(found_comments, text, starts, see)

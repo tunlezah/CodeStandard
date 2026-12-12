@@ -5,7 +5,7 @@ templates. Names are judged as lang_c judges them, and the build files are read 
 cbuild.py.
 """
 
-from . import cbuild
+from . import cbuild, pack_cpp
 from .lang_c import (
     INCLUDED_ONLY, chunk as chunk_c, constant_style, first_by_name, function_style, is_documented, module_names,
     trailing_comment_lines, type_style,
@@ -13,12 +13,13 @@ from .lang_c import (
 from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve_include, scan, shared_view
 from .lang_common import coverage, tally
 from .lang_python import _cycles
+from .lexing import line_starts
 from .util import name_case, regular_files, safe_read_text
 
 # what a node of the include graph is: a source file with its header, or a file alone
 GRAPH_UNIT = "modules"
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "NAM-08", "DOC-01", "DEP-05"}
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "NAM-08", "DOC-01", "DEP-05"} | pack_cpp.MEASURED
 # questions C++ itself settles: they are not asked, and no practice is reported for them
 DECIDED = {"TYP-01": "C++ is statically typed: every parameter and result has a type the compiler checks."}
 SOURCE_ENDINGS = ("cc", "cpp", "cxx")
@@ -27,7 +28,10 @@ HEADER_ENDINGS = ("h", "hh", "hpp", "hxx")
 SOURCES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx")
 # the endings of namespaces whose names say that what is in them is no part of a library's interface
 HIDDEN_SPACES = ("detail", "internal", "impl")
-NO_CONTEXT = {"repo": False, "edges": {}, "bodies": {}, "public": set(), "documented": set()}
+NO_CONTEXT = {
+    "repo": False, "edges": {}, "bodies": {}, "public": set(), "documented": set(), "classes": {}, "declared": {},
+    "libraries": {},
+}
 
 
 def is_header(path):
@@ -69,25 +73,42 @@ def repo_context(root, files):
                   classes the file names, as shared_view() gives them
       public      the functions that a C++ header declares as part of its interface, by key()
       documented  those of them with a comment at the declaration
+      classes     {class: (its bases, its virtual methods)} for every class of the repo's C++ files
+      declared    {free function: the files that declare it without a body}
+      libraries   {file: the test framework it includes by name}
     """
     languages = dict(files)
     listed = [path for path in languages if path.endswith(SOURCES)]
     listed += [path for path in regular_files(root) if path.endswith(INCLUDED_ONLY)]
     includes, bodies, public, documented = {}, {}, set(), set()
+    classes, declared, libraries = {}, {}, {}
     for path in listed:
         text = safe_read_text(root, path)
         if text is None:
             continue
         includes[path], bodies[path] = shared_view(text, "cpp")
-        if languages.get(path) == "cpp" and is_header(path):
+        if languages.get(path) != "cpp":
+            continue
+        found = scan(text, "cpp")
+        classes.update(pack_cpp.class_table(found))
+        option = pack_cpp.library_of(found["includes"])
+        if option:
+            libraries[path] = option
+        for function in found["functions"]:
+            if not function["owner"] and function["body"] is None:
+                declared.setdefault(function["name"], set()).add(path)
+        if is_header(path):
             trailing = trailing_comment_lines(text)
-            for function in scan(text, "cpp")["functions"]:
+            for function in found["functions"]:
                 if interface(function) and not hidden(function):
                     public.add(key(function))
                     if is_documented(function, trailing):
                         documented.add(key(function))
     edges = include_edges(includes, list(includes))
-    return {"repo": True, "edges": edges, "bodies": bodies, "public": public, "documented": documented}
+    return {
+        "repo": True, "edges": edges, "bodies": bodies, "public": public, "documented": documented,
+        "classes": classes, "declared": declared, "libraries": libraries,
+    }
 
 
 def named_by_author(function):
@@ -195,8 +216,9 @@ def measure(text, path="", context=None):
     if not found["balanced"]:
         return None
     includes = [f"<{entry['path']}>" if entry["system"] else f'"{entry["path"]}"' for entry in found["includes"]]
+    idioms = pack_cpp.measure(found, text, line_starts(text), path, context, is_header(path))
     return {
-        "answers": name_answers(found) + doc_answers(found, text, path, context),
+        "answers": name_answers(found) + doc_answers(found, text, path, context) + idioms,
         "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
         "symbols": outline_symbols(found),
         "imports": includes,
