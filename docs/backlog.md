@@ -36,7 +36,9 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 3. Add a C and C++ measurer for naming questions
 
-- **Status:** Done. `src/stdx/lang_c.py` measures function, type and macro names for C and C++.
+- **Status:** Done. For C, `src/stdx/lang_c.py` measures NAM-01 to NAM-04 and DOC-01 from the declarations
+  `lang_cfamily.py` reads. For C++, `src/stdx/lang_cpp.py` measures function, type and macro names by
+  regular expressions.
 - **Priority:** 2
 - **Why.** NAM-01 to NAM-04 are script-measured only for Python. For C and C++ they go to the model, which costs calls and accuracy.
 - **Files.** src/stdx/measure.py, new src/stdx/lang_c.py, tests/test_measure.py

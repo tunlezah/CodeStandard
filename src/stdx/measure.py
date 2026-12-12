@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
-from .languages import decided, import_graph, measure, measured, plain_file_name, repo_answers
+from .languages import decided, import_graph, measure, measured, plain_file_name, repo_answers, repo_context
 from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
 
 # questions answered by script for every language
@@ -163,6 +163,8 @@ def measure_repo(ctx, inv):
             }
         )
 
+    listed = [(f["path"], f["lang"]) for f in code]
+    contexts = {lang: repo_context(lang, root, listed) for lang in sorted({f["lang"] for f in code})}
     for f in code:
         text = safe_read_text(root, f["path"]) or ""
         lines = text.splitlines()
@@ -181,7 +183,7 @@ def measure_repo(ctx, inv):
             answer(f, "NAM-05", option, 0, "")
         if f["role"] == "test" and "TST-01" not in settled:
             answer(f, "TST-01", test_location_answer(f["path"], src_dirs), 0, "")
-        reading = measure(f["lang"], text, f["path"])
+        reading = measure(f["lang"], text, f["path"], contexts[f["lang"]])
         if reading is None:
             agg["unparsed"] += 1
             continue

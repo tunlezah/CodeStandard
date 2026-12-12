@@ -1,13 +1,12 @@
 """What stdx can read in each language without a model. Stages ask here, not the language modules."""
 
-from . import lang_go, lang_rust
-from .lang_c import MEASURED as C_MEASURED, measure_c
+from . import lang_c, lang_cpp, lang_go, lang_rust
 from .lang_python import MEASURED as PYTHON_MEASURED, chunk_python, mask_python, measure_python
 from .lang_python import import_graph as python_import_graph
 from .lexing import TOKENS, code_lines
 
 # languages read by a module with the full set of functions: measure, MEASURED and DECIDED
-READERS = {"go": lang_go, "rust": lang_rust}
+READERS = {"c": lang_c, "go": lang_go, "rust": lang_rust}
 
 
 def masked_lines(lang, text):
@@ -26,7 +25,7 @@ def measured(lang):
     """Return the ids of the questions a script answers for this language."""
     if lang in READERS:
         return READERS[lang].MEASURED
-    return PYTHON_MEASURED if lang == "python" else C_MEASURED if lang in ("c", "cpp") else set()
+    return PYTHON_MEASURED if lang == "python" else lang_cpp.MEASURED if lang == "cpp" else set()
 
 
 def decided(lang):
@@ -38,19 +37,33 @@ def decided(lang):
     return READERS[lang].DECIDED if lang in READERS else {}
 
 
-def measure(lang, text, path=""):
+def repo_context(lang, root, files):
+    """Return what the reading of one file needs from the other files of its repo, None for a language
+    whose files are read one by one.
+
+    files are the repo's in-scope code files as (path, language) pairs. The result goes to
+    measure() with every file of the language.
+    """
+    if lang in READERS and hasattr(READERS[lang], "repo_context"):
+        return READERS[lang].repo_context(root, files)
+    return None
+
+
+def measure(lang, text, path="", context=None):
     """Measure one file by script. Returns the reader's dict, None for a file that cannot be read,
-    or False for a language with no reader."""
+    or False for a language with no reader. context is repo_context() for the file's repo."""
+    if lang in READERS and hasattr(READERS[lang], "repo_context"):
+        return READERS[lang].measure(text, path, context)
     if lang in READERS:
         return READERS[lang].measure(text, path)
     if lang == "python":
         return measure_python(text)
-    return measure_c(text) if lang in ("c", "cpp") else False
+    return lang_cpp.measure_names(text) if lang == "cpp" else False
 
 
 def plain_file_name(lang, path):
     """Return the path with the name endings the language's tools give a meaning to removed."""
-    return READERS[lang].plain_file_name(path) if lang in READERS else path
+    return READERS[lang].plain_file_name(path) if hasattr(READERS.get(lang), "plain_file_name") else path
 
 
 def chunk(lang, text, max_tokens):

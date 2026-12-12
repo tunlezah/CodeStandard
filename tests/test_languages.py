@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import cargo, lang_cfamily, lang_go, lang_rust, pack_rust
+from stdx import cargo, lang_c, lang_cfamily, lang_go, lang_rust, pack_rust
 from stdx.cli import main
 from stdx.inventory import header_language
 from stdx.languages import masked_lines
@@ -2229,6 +2229,184 @@ class CFamilyScanTest(unittest.TestCase):
         self.assertIsNone(resolve("c/m.c", "x.h", True, index))  # two files end that way and neither is nearer
         self.assertEqual(resolve("lib/a/m.c", "conf.h", False, index), "lib/a/conf.h")  # the nearer of the two
         self.assertIsNone(resolve("a/m.c", "stdio.h", False, index))
+
+
+STORE_H = """#ifndef STORE_H
+#define STORE_H
+
+#include <stddef.h>
+#include "port/defs.h"
+
+#define STORE_MAX_ROWS 64
+#define store_default_name "main"
+
+typedef struct store_row {
+    int rawValue;
+} store_row;
+
+typedef struct ZSTD_CCtx_s ZSTD_CCtx;
+typedef struct RowBuffer RowBuffer;
+
+enum store_state { STORE_OPEN, STORE_CLOSED, kStoreBroken };
+
+/* Loads every row of the store. */
+int store_load_rows(const char *path, store_row *rows);
+
+int store_save_rows(const char *path); /* writes them back */
+
+int store_count(void);
+int ZSTD_compressBound(int size);
+int LZ4_compress(int size);
+int storeFlush(void);
+
+#endif
+"""
+
+STORE_C = """#include "store.h"
+#include <stdio.h>
+
+static const int max_open = 4;
+
+LOCAL int helper_value(int rawValue)
+{
+    int second_row = 0, firstRow = rawValue;
+    char *n;
+    return second_row + firstRow;
+}
+
+int store_load_rows(const char *path, store_row *rows)
+{
+    FILE *in = fopen(path, "r");
+    return in != NULL;
+}
+
+/* Counts the rows. */
+int store_count(void) { return 0; }
+
+int store_save_rows(const char *path) { return 0; }
+
+int storeFlush(void) { return 0; }
+
+int main(void) { return 0; }
+"""
+
+STORE_REPO = {"src/store.h": STORE_H, "src/store.c": STORE_C, "src/port/defs.h": "#define LOCAL static\n"}
+
+
+class CMeasureTest(Tmp):
+    def options(self, text, path, context=None):
+        found = {}
+        for qid, option, line, anchor in lang_c.measure(text, path, context)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def context(self):
+        """Write the store repo and return what its files tell each other."""
+        self.write_repo(STORE_REPO)
+        return lang_c.repo_context(self.tmp / "repo", [(path, "c") for path in STORE_REPO])
+
+    def test_names_are_judged_with_a_library_prefix_set_aside(self):
+        found = self.options(STORE_H, "src/store.h")
+        # ZSTD_compressBound is camelCase behind its prefix; LZ4_compress is one word and says nothing
+        self.assertEqual(
+            found["NAM-01"], {"snake_case": (20, "store_load_rows"), "camelCase": (25, "ZSTD_compressBound")}
+        )
+        self.assertEqual(
+            found["NAM-03"],
+            {"snake_case": (10, "store_row"), "prefixed": (14, "ZSTD_CCtx"), "PascalCase": (15, "RowBuffer")},
+        )
+        # constants are macros with a value, enumerators and const variables; the guard STORE_H is none
+        self.assertEqual(
+            found["NAM-04"],
+            {
+                "UPPER_SNAKE": (7, "STORE_MAX_ROWS"),
+                "same_as_variables": (8, "store_default_name"),
+                "other": (17, "kStoreBroken"),
+            },
+        )
+        source = self.options(STORE_C, "src/store.c")
+        self.assertEqual(source["NAM-02"], {"snake_case": (8, "second_row"), "camelCase": (8, "firstRow")})
+        self.assertEqual(source["NAM-04"], {"same_as_variables": (4, "max_open")})
+        self.assertNotIn("NAM-03", source)
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        for text, path in ((STORE_H, "src/store.h"), (STORE_C, "src/store.c")):
+            lines = text.splitlines()
+            for qid, option, line, anchor in lang_c.measure(text, path)["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_a_header_documents_what_it_declares(self):
+        # a comment above the prototype, or behind it on its line; four of the six have neither
+        self.assertEqual(self.options(STORE_H, "src/store.h")["DOC-01"], {"some": (20, "store_load_rows")})
+        documented = "/* Counts. */\nint store_count(void);\n// Flushes.\nint store_flush(void);\n"
+        self.assertEqual(self.options(documented, "a.h")["DOC-01"], {"all_or_nearly_all": (2, "store_count")})
+        self.assertEqual(self.options("int store_count(void);\n", "a.h")["DOC-01"], {"none": (0, "")})
+        self.assertNotIn("DOC-01", self.options("static int helper(void) { return 0; }\n", "a.c"))
+        # a prototype in a source file is a forward declaration: the definition is what counts
+        self.assertNotIn("DOC-01", self.options("/* Counts. */\nint store_count(void);\n", "a.c"))
+
+    def test_a_source_file_is_read_with_what_its_headers_say(self):
+        context = self.context()
+        self.assertEqual(context["edges"]["src/store.c"], ["src/store.h"])
+        self.assertEqual(context["edges"]["src/store.h"], ["src/port/defs.h"])
+        self.assertEqual(context["documented"], {"store_load_rows", "store_save_rows"})
+        self.assertIn("storeFlush", context["declared"])
+        # alone, store.c shows one comment for five functions: helper_value is not known to be static
+        self.assertEqual(self.options(STORE_C, "src/store.c")["DOC-01"], {"some": (20, "store_count")})
+        alone = lang_c.measure(STORE_C, "src/store.c")
+        self.assertIn("helper_value(rawValue)", alone["symbols"])
+        # with its repo: LOCAL is static through store.h, and two more functions are documented in the header
+        read = lang_c.measure(STORE_C, "src/store.c", context)
+        self.assertIn("static helper_value(rawValue)", read["symbols"])
+        self.assertIn(("DOC-01", "some", 13, "store_load_rows"), read["answers"])
+        only_documented = STORE_C.replace("int storeFlush(void) { return 0; }\n", "")
+        answers = lang_c.measure(only_documented, "src/store.c", context)["answers"]
+        self.assertIn(("DOC-01", "all_or_nearly_all", 13, "store_load_rows"), answers)
+
+    def test_a_type_prefix_is_set_aside_and_a_macro_without_a_value_is_no_constant(self):
+        text = (
+            "int Store_FromMemory(int size);\nint Store_close(void);\nint PyInit__store(void);\n"
+            "int store_open_SLOW(void);\n#define STORE_EXPORT void\n#define StoreHasher HASHER()\n"
+            "#define StoreLimit KB(4)\n"
+        )
+        found = self.options(text, "src/store.h")
+        # Store_close and PyInit__store are a type's or module's name and one word: they say nothing
+        self.assertEqual(found["NAM-01"], {"PascalCase": (1, "Store_FromMemory"), "other": (4, "store_open_SLOW")})
+        # a type spelled in keywords and an argumentless call are not constants; KB(4) is one
+        self.assertEqual(found["NAM-04"], {"other": (7, "StoreLimit")})
+        kinds = {m["name"]: m["kind"] for m in lang_cfamily.scan(text, "c")["macros"]}
+        self.assertEqual(kinds, {"STORE_EXPORT": "alias", "StoreHasher": "code", "StoreLimit": "constant"})
+
+    def test_function_lengths_symbols_and_includes(self):
+        measured = lang_c.measure(STORE_C, "src/store.c")
+        self.assertEqual(measured["function_lines"], [6, 5, 1, 1, 1, 1])
+        self.assertIn("store_load_rows(path, rows)", measured["symbols"])
+        self.assertEqual(measured["imports"], ['"store.h"', "<stdio.h>"])
+        header = lang_c.measure(STORE_H, "src/store.h")
+        self.assertEqual(header["symbols"][:5], ["struct store_row", "enum store_state", "typedef ZSTD_CCtx",
+                                                 "typedef RowBuffer", "store_load_rows(path, rows)"])
+        self.assertIsNone(lang_c.measure("int broken(int a {\n", "broken.c"))
+
+    def test_a_c_repo_is_measured_by_script_and_the_language_settles_what_it_settles(self):
+        config = self.write_repo({**STORE_REPO, "src/broken.c": "int broken(int a {\n"})
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        script = [a for a in read_jsonl(work / "metrics" / "a.answers.jsonl") if a["lang"] == "c"]
+        self.assertLessEqual({"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}, {a["qid"] for a in script})
+        by_file = {(a["path"], a["qid"]): a["option"] for a in script}
+        self.assertEqual(by_file[("src/store.c", "DOC-01")], "some")  # three of four, two through the header
+        asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "c" for q in call["qids"]}
+        settled = {"TYP-01", "STR-01", "STR-02", "ERR-02", "TYP-07"}
+        self.assertFalse(asked & ({"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | settled))
+        self.assertTrue(asked)  # the questions that need reading are still put to the model
+        metrics = json.loads((work / "metrics" / "a.json").read_text())["languages"]["c"]
+        self.assertEqual((metrics["files"], metrics["unparsed"]), (4, 1))
+        self.assertEqual(metrics["function_lines_median"], 1)
+        standard = (work / "out" / "CODING_STANDARD.md").read_text()
+        self.assertIn("| c | STR-02 How deep is inheritance? | C has no inheritance. |", standard)
+        outline = (work / "plan" / "outline" / "a.txt").read_text()
+        self.assertIn("static helper_value(rawValue)", outline)
 
 
 class CommentsTest(unittest.TestCase):

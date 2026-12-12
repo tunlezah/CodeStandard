@@ -1,66 +1,190 @@
-"""Small, conservative C/C++ name measurements using regular expressions."""
+"""C support for the stages: measures a file from the declarations that lang_cfamily reads in it."""
 
-import re
-from collections import Counter
+from .lang_cfamily import include_edges, macros_in_reach, scan, shared_view
+from .lang_common import coverage, tally
+from .lexing import comments
+from .util import name_case, regular_files, safe_read_text
 
-from .util import name_case
-
-MEASURED = {"NAM-01", "NAM-03", "NAM-04"}
-FUNCTION = re.compile(
-    r"(?m)^[ \t]*(?:(?:static|inline|extern|constexpr|virtual|friend|explicit|inline)\s+)*"
-    r"(?:[A-Za-z_]\w*(?:::\w+)?(?:\s*[*&])?\s+)+([A-Za-z_]\w*)\s*\("
-)
-TYPE = re.compile(r"\b(?:struct|class|enum|union)\s+([A-Za-z_]\w*)")
-TYPEDEF = re.compile(r"\btypedef\s+[^;{}]+?\s+([A-Za-z_]\w*)\s*;", re.S)
-DEFINE = re.compile(r"(?m)^\s*#\s*define\s+([A-Za-z_]\w*)")
-# words that can stand before a call, so "return compute(x)" is not read as a definition of compute
-NOT_A_TYPE = re.compile(r"\b(?:return|else|case|goto|throw|new|delete|sizeof|do|co_return|co_yield|co_await)\b")
-COMMENT_OR_STRING = re.compile(
-    r"/\*.*?\*/|//[^\n]*|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", re.S
-)
-
-
-def _mask(text):
-    """Blank comments and literals while preserving line breaks and offsets."""
-    return COMMENT_OR_STRING.sub(lambda match: "".join("\n" if char == "\n" else " " for char in match.group()), text)
+# question ids this module answers without a model
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+# questions C itself settles: they are not asked, and no practice is reported for them
+DECIDED = {
+    "TYP-01": "C is statically typed: every parameter and result has a declared type.",
+    "STR-01": "C has no classes; a file is organised as functions.",
+    "STR-02": "C has no inheritance.",
+    "ERR-02": "C has no exceptions, so there is no catch block.",
+    "TYP-07": "C has no comprehensions and no map or filter; a collection is transformed in a loop.",
+}
+# the endings of the files whose macros and includes a C file may depend on
+SOURCES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh")
+# files that are only ever included, and so are in no inventory
+INCLUDED_ONLY = (".inc", ".def", ".inl")
+NO_CONTEXT = {"edges": {}, "bodies": {}, "declared": set(), "documented": set()}
 
 
-def measure_c(text):
-    """Return conservative script answers for C/C++ function, type and macro names."""
-    code = _mask(text)
-    observations = {"NAM-01": Counter(), "NAM-03": Counter(), "NAM-04": Counter()}
-    first = {}
+def trailing_comment_lines(text):
+    """Return the lines on which a comment begins after code: 'int order_count(void); /* how many */'."""
+    lines = text.splitlines()
+    found = set()
+    for _, first, _, body in comments(text, "c"):
+        row = lines[first - 1]
+        if row[: row.find(body[:2])].strip():
+            found.add(first)
+    return found
 
-    def record(qid, option, match):
-        observations[qid][option] += 1
-        first.setdefault((qid, option), (code.count("\n", 0, match.start()) + 1, match.group(1)))
 
-    for match in FUNCTION.finditer(code):
-        case = name_case(match.group(1))
-        if case != "neutral" and not NOT_A_TYPE.search(code, match.start(), match.start(1)):
-            record("NAM-01", case if case in ("snake_case", "camelCase", "PascalCase") else "other", match)
-    for regex in (TYPE, TYPEDEF):
-        for match in regex.finditer(code):
-            case = name_case(match.group(1))
-            if case == "PascalCase":
-                option = "PascalCase"
-            elif case in ("snake_case", "neutral"):
-                option = "snake_case"
-            else:
-                option = "other"
-            record("NAM-03", option, match)
-    for match in DEFINE.finditer(code):
-        case = name_case(match.group(1))
-        option = "UPPER_SNAKE" if case == "UPPER_SNAKE" else "other"
-        record("NAM-04", option, match)
+def is_documented(function, trailing):
+    """True when a comment stands above a function, or behind a prototype on its line."""
+    return function["doc"] or (function["body"] is None and function["end"] in trailing)
 
-    answers = []
-    for qid, counts in observations.items():
-        total = sum(counts.values())
-        if not total:
+
+def repo_context(root, files):
+    """Return what the reading of one C file needs from the repo's other files. files are the repo's
+    in-scope code files as (path, language) pairs.
+
+      edges       {file: [the repo files it includes]}
+      bodies      {file: {macro: [the words of each of its definitions]}}
+      declared    the names of the functions that a C header declares
+      documented  those of them with a comment at the declaration
+
+    Files that are only ever included (.inc, .def, .inl) are read for their macros although no
+    inventory lists them.
+    """
+    languages = dict(files)
+    listed = [path for path in languages if path.endswith(SOURCES)]
+    listed += [path for path in regular_files(root) if path.endswith(INCLUDED_ONLY)]
+    includes, bodies, declared, documented = {}, {}, set(), set()
+    for path in listed:
+        text = safe_read_text(root, path)
+        if text is None:
             continue
-        for option, count in counts.items():
-            if count / total >= 0.1:
-                line, anchor = first[(qid, option)]
-                answers.append((qid, option, line, anchor))
-    return {"answers": answers, "function_lines": [], "symbols": [], "imports": []}
+        includes[path], bodies[path] = shared_view(text, "c")
+        if languages.get(path) == "c" and path.endswith(".h"):
+            trailing = trailing_comment_lines(text)
+            for function in scan(text, "c")["functions"]:
+                if not function["static"] and not function["macro"]:
+                    declared.add(function["name"])
+                    if is_documented(function, trailing):
+                        documented.add(function["name"])
+    edges = include_edges(includes, list(includes))
+    return {"edges": edges, "bodies": bodies, "declared": declared, "documented": documented}
+
+
+def unprefixed(name):
+    """Return a name without its prefix, when the prefix is a library's capitals or a type's PascalCase name:
+    compressBound for ZSTD_compressBound, init for ZstdCompressor_init. A lowercase head is part of the name."""
+    head, _, tail = name.strip("_").partition("_")
+    prefix = head.isupper() or name_case(head) == "PascalCase"
+    return tail if tail and prefix and not tail.isupper() else name
+
+
+def function_style(name):
+    """Classify a function name as util.name_case does, a library or type prefix set aside."""
+    case = name_case(name)
+    return name_case(unprefixed(name)) if case == "other" else case
+
+
+def type_style(name):
+    """Classify a type name: PascalCase, snake_case, prefixed (ZSTD_CCtx, upb_Arena) or other."""
+    case = name_case(name)
+    if case in ("snake_case", "neutral"):
+        return "snake_case"
+    if case == "PascalCase":
+        return "PascalCase"
+    return "prefixed" if "_" in name.strip("_") and case == "other" else "other"
+
+
+def constant_style(name):
+    """Classify a constant's name: UPPER_SNAKE, same_as_variables or other."""
+    case = name_case(name)
+    if case == "UPPER_SNAKE":
+        return "UPPER_SNAKE"
+    marked = name[:1] == "k" and name[1:2].isupper()  # kMaxRows: a constant's own style
+    return "same_as_variables" if case in ("snake_case", "camelCase", "neutral") and not marked else "other"
+
+
+def first_by_name(items):
+    """Return [(name, line)] with each name once, at the first line it stands on."""
+    seen = {}
+    for name, line in items:
+        seen.setdefault(name, line)
+    return list(seen.items())
+
+
+def name_answers(found):
+    """Answer NAM-01 to NAM-04 from one file's declarations."""
+    see, answers = tally()
+    functions = [f for f in found["functions"] if not f["macro"]]
+    for name, line in first_by_name((f["name"], f["name_line"]) for f in functions):
+        style = function_style(name)
+        if style != "neutral" and name != "main":
+            see("NAM-01", style if style in ("snake_case", "camelCase", "PascalCase") else "other", line, name)
+    for name, line in (local for f in functions for local in f["locals"]):
+        style = name_case(name)
+        if len(name) > 1 and style != "neutral":
+            see("NAM-02", style if style in ("snake_case", "camelCase") else "other", line, name)
+    types = [(kind["name"], kind["line"]) for kind in found["types"] if kind["name"]]
+    types += [(typedef["name"], typedef["line"]) for typedef in found["typedefs"]]
+    for name, line in first_by_name(sorted(types, key=lambda item: item[1])):
+        see("NAM-03", type_style(name), line, name)
+    constants = [(macro["name"], macro["line"]) for macro in found["macros"] if macro["kind"] == "constant"]
+    constants += [item for kind in found["types"] for item in kind["enumerators"]]
+    constants += [(value["name"], value["line"]) for value in found["values"] if value["const"]]
+    for name, line in first_by_name(sorted(constants, key=lambda item: item[1])):
+        see("NAM-04", constant_style(name), line, name)
+    return answers()
+
+
+def doc_answers(found, text, path, context):
+    """Answer DOC-01: how many of the file's public functions have a comment at their declaration.
+
+    A header's public functions are the ones it declares without static. A source file's are the
+    ones it defines without static; one of them is documented by the comment at its definition
+    or at its declaration in a header of the repo.
+    """
+    trailing, is_header = trailing_comment_lines(text), path.endswith(".h")
+    public, documented = {}, set()
+    for function in found["functions"]:
+        name = function["name"]
+        if function["static"] or function["macro"] or name == "main" or not (is_header or function["body"]):
+            continue
+        public.setdefault(name, function["name_line"])
+        if is_documented(function, trailing) or (not is_header and name in context["documented"]):
+            documented.add(name)
+    items = [(line, name) for name, line in public.items()]
+    return coverage("DOC-01", items, [item for item in items if item[1] in documented])
+
+
+def outline_symbols(found):
+    """Return one short line per tagged type, typedef and function, spelled as C writes them, for the repo outline."""
+    symbols = [f"{kind['kind']} {kind['name']}" for kind in found["types"] if kind["name"]]
+    tagged = {kind["name"] for kind in found["types"]}
+    symbols += [f"typedef {alias['name']}" for alias in found["typedefs"] if alias["name"] not in tagged]
+    for function in found["functions"]:
+        if not function["macro"]:
+            storage = "static " if function["static"] else ""
+            symbols.append(f"{storage}{function['name']}({', '.join(name for name, _ in function['params'])})")
+    return list(dict.fromkeys(symbols))
+
+
+def measure(text, path="", context=None):
+    """Measure one C file. Returns None for a file in which a bracket has no partner, else a dict with:
+
+      answers         [(question id, option, line, anchor)]
+      function_lines  the length in lines of every function that has a body
+      symbols         one line per declaration, for the repo outline
+      imports         the include paths as written: <stdio.h> or "common.h"
+
+    context is repo_context() for the file's repo; without it the file is read on its own.
+    """
+    context = context or NO_CONTEXT
+    found = scan(text, "c", macros_in_reach(path, context["edges"], context["bodies"]))
+    if not found["balanced"]:
+        return None
+    includes = [f"<{entry['path']}>" if entry["system"] else f'"{entry["path"]}"' for entry in found["includes"]]
+    return {
+        "answers": name_answers(found) + doc_answers(found, text, path, context),
+        "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
+        "symbols": outline_symbols(found),
+        "imports": includes,
+    }

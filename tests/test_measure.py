@@ -6,7 +6,8 @@ from pathlib import Path
 from unittest import mock
 
 from stdx.inventory import file_role
-from stdx.lang_c import measure_c
+from stdx import lang_c
+from stdx.lang_cpp import measure_names
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
 from stdx.util import glob_match, name_case, redact_secrets, window_chunks, write_text
@@ -184,7 +185,7 @@ static int read_sensor(struct sensor_reading *out)
 
 class CTest(unittest.TestCase):
     def options(self, source, qid):
-        return {option for found, option, _, _ in measure_c(source)["answers"] if found == qid}
+        return {option for found, option, _, _ in lang_c.measure(source, "reader.c")["answers"] if found == qid}
 
     def test_measures_function_type_and_macro_names(self):
         self.assertEqual(self.options(C_SNAKE, "NAM-01"), {"snake_case"})
@@ -192,9 +193,14 @@ class CTest(unittest.TestCase):
         self.assertEqual(self.options(C_SNAKE, "NAM-04"), {"UPPER_SNAKE"})
 
     def test_camel_case_functions_and_pascal_case_types(self):
-        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
+        source = "typedef struct SensorReader SensorReader;\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
         self.assertEqual(self.options(source, "NAM-01"), {"camelCase"})
         self.assertEqual(self.options(source, "NAM-03"), {"PascalCase"})
+
+    def test_cpp_names_are_still_read_by_pattern(self):
+        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
+        found = {(qid, option) for qid, option, _, _ in measure_names(source)["answers"]}
+        self.assertEqual(found, {("NAM-01", "camelCase"), ("NAM-03", "PascalCase")})
 
     def test_mixed_styles_are_both_reported(self):
         source = "int read_sensor(void)\n{\n    return 0;\n}\nint readSensor(void)\n{\n    return 0;\n}\n"
@@ -202,8 +208,9 @@ class CTest(unittest.TestCase):
 
     def test_answers_cite_a_real_line(self):
         lines = C_SNAKE.splitlines()
-        for qid, option, line, anchor in measure_c(C_SNAKE)["answers"]:
-            self.assertIn(anchor, lines[line - 1], (qid, option))
+        for qid, option, line, anchor in lang_c.measure(C_SNAKE, "reader.c")["answers"]:
+            if line:
+                self.assertIn(anchor, lines[line - 1], (qid, option))
 
     def test_names_in_comments_and_strings_are_not_counted(self):
         source = '/* int oldStyle(void) */\n// int otherStyle(void)\nconst char *text = "int inString(void)";\n'
