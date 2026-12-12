@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import in_scope, load_inventories
-from .lang_python import chunk_python
+from .languages import chunk
 from .measure import is_script_measured
 from .model import check_fits, model_fingerprint
 from .prompts import render_observe
@@ -96,10 +96,10 @@ def units_for_file(ctx, inv, f, round2):
         return [unit(1, f["lines"], 0, f["tokens"])]
     text = safe_read_text(inv["path"], f["path"]) or ""
     lines = text.splitlines()
-    if f["lang"] == "python":
-        header_end, spans = chunk_python(text, call["max_unit_tokens"])
-    else:
-        header_end, spans = 0, window_chunks(lines, call["max_unit_tokens"])
+    header_end, spans = chunk(f["lang"], text, call["max_unit_tokens"]) or (
+        0,
+        window_chunks(lines, call["max_unit_tokens"]),
+    )
     keep = spans[:1]
     rest = spans[1:]
     random.Random(f"{seed}:{inv['repo']}:{f['path']}:chunks").shuffle(rest)

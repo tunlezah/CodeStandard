@@ -2,7 +2,7 @@
 
 from . import lang_go
 from .lang_c import MEASURED as C_MEASURED, measure_c
-from .lang_python import MEASURED as PYTHON_MEASURED, mask_python, measure_python
+from .lang_python import MEASURED as PYTHON_MEASURED, chunk_python, mask_python, measure_python
 from .lexing import TOKENS, code_lines
 
 # languages read by a module with the full set of functions: measure, MEASURED and DECIDED
@@ -50,3 +50,11 @@ def measure(lang, text, path=""):
 def plain_file_name(lang, path):
     """Return the path with the name endings the language's tools give a meaning to removed."""
     return READERS[lang].plain_file_name(path) if lang in READERS else path
+
+
+def chunk(lang, text, max_tokens):
+    """Split a large file at its declarations. Returns (header_end, spans), or None for a language
+    with no reader; the caller then cuts by line count."""
+    if lang in READERS:
+        return READERS[lang].chunk(text, max_tokens)
+    return chunk_python(text, max_tokens) if lang == "python" else None

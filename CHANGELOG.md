@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A large Go file is cut into units at its top-level declarations, each chunk starting at a declaration's
+  comment, with the package clause and imports shown again above every later chunk. It used to be cut by
+  line count, so a chunk could start in the middle of a function with no imports in sight.
 - Go is measured by script: function, variable, type and constant naming (NAM-01 to NAM-04), doc comment
   coverage of exported functions (DOC-01), function length, and a full outline of types and functions for the
   architecture lens. Before, the model was asked all of these and the outline missed every method.

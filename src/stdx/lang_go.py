@@ -8,7 +8,7 @@ stdx.lexing leaves once comments and literals are set aside.
 import re
 
 from .lang_common import chunk_at, coverage, tally
-from .lexing import code_tokens, comments, line_of, line_starts, mask, skip_group
+from .lexing import code_lines, code_tokens, comments, line_of, line_starts, mask, skip_group
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
@@ -175,10 +175,12 @@ def scan(text):
       types      [{name, kind, line, end, exported, fields, methods}]; kind is struct, interface or other
       values     [{name, kind, line, exported}]; kind is const or var
       docs       {line: text} for each declaration line that has a comment directly above it
+      starts     the line of every top-level func, type, const and var keyword
+      header_end the last line of the package clause and the imports
     """
     toks = code_tokens(text, "go", CODE)
     starts = line_starts(text)
-    found = {"package": "", "imports": [], "functions": [], "types": [], "values": []}
+    found = {"package": "", "imports": [], "functions": [], "types": [], "values": [], "starts": [], "header_end": 0}
 
     def line(index):
         return line_of(starts, toks[min(index, len(toks) - 1)][1]) if toks else 1
@@ -302,8 +304,9 @@ def scan(text):
     while index < len(toks):
         token = toks[index][0]
         if token == "package" and index + 1 < len(toks):
-            found["package"], index = toks[index + 1][0], index + 2
+            found["package"], found["header_end"], index = toks[index + 1][0], line(index + 1), index + 2
         elif token == "func":
+            found["starts"].append(line(index))
             index = read_function(index)
         elif token in ("import", "type", "const", "var"):
             for first, last in specs(index + 1):
@@ -313,7 +316,12 @@ def scan(text):
                     read_type(first, last)
                 elif token in ("const", "var"):
                     read_values(token, first, last)
-            index = after(index)
+            end = after(index)
+            if token == "import":
+                found["header_end"] = line(end - 1)
+            else:
+                found["starts"].append(line(index))
+            index = end
         else:
             index += 1
     found["docs"] = doc_lines(text)
@@ -428,3 +436,22 @@ def plain_file_name(path):
     folder, _, name = path.rpartition("/")
     stem, dot, extension = name.partition(".")
     return f"{folder}/{FORCED_ENDINGS.sub('', stem)}{dot}{extension}".lstrip("/")
+
+
+def chunk(text, max_tokens):
+    """Split a large Go file at its top-level declarations.
+
+    Returns (header_end, spans). The header is everything up to the end of the imports, capped at
+    60 lines; it is shown again above every later chunk so each chunk reads on its own. A chunk
+    starts at a declaration's documentation comment, never inside a function.
+    """
+    found, lines, code = scan(text), text.splitlines(), code_lines(text, "go")
+
+    def with_comment(line):
+        """Return the first line of the comment block that sits directly above a declaration line."""
+        while line > 1 and lines[line - 2].strip() and not code[line - 2].strip():
+            line -= 1
+        return line
+
+    header_end = min(found["header_end"], 60)
+    return header_end, chunk_at(lines, header_end, [with_comment(line) for line in found["starts"]], max_tokens)

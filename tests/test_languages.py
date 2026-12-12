@@ -504,6 +504,49 @@ class GoMeasureTest(Tmp):
         self.assertIn("| go | TST-01 Where do tests live? |", standard)
 
 
+def go_file_with_functions(count):
+    """Return a Go file with a header and count documented functions of ten lines each."""
+    header = '// Copyright notice.\n\npackage big\n\nimport (\n\t"fmt"\n\t"os"\n)\n'
+    body = "".join(
+        f"\n// step{i:02d}Value explains itself.\n//go:noinline\nfunc step{i:02d}Value(n int) int {{\n"
+        + "\tn += len(os.Args) // {\n" * 6
+        + "\treturn n\n}\n"
+        for i in range(count)
+    )
+    return header + body
+
+
+class GoChunkTest(Tmp):
+    def test_a_large_file_is_cut_at_declarations_and_keeps_its_imports(self):
+        text = go_file_with_functions(12)
+        lines = text.splitlines()
+        header_end, spans = lang_go.chunk(text, 150)
+        self.assertEqual(lines[header_end - 1], ")")  # the header runs to the end of the imports
+        self.assertGreater(len(spans), 3)
+        self.assertEqual(spans[0][0], header_end + 1)
+        self.assertEqual(spans[-1][1], len(lines))
+        for (_, last), (first, _) in zip(spans, spans[1:]):
+            self.assertEqual(first, last + 1)  # nothing is left out and nothing is shown twice
+            self.assertRegex(lines[first - 1], r"^// step\d\dValue explains itself\.$")
+
+    def test_one_function_larger_than_a_chunk_is_cut_by_lines(self):
+        text = "package big\n\nfunc huge() {\n" + "\tprintln(1)\n" * 400 + "}\n"
+        header_end, spans = lang_go.chunk(text, 200)
+        self.assertEqual(header_end, 1)
+        self.assertGreater(len(spans), 2)
+        self.assertEqual((spans[0][0], spans[-1][1]), (2, len(text.splitlines())))
+
+    def test_the_pipeline_shows_later_chunks_with_the_header_and_answers_still_resolve(self):
+        config = self.write_repo({"big.go": go_file_with_functions(40)}, "[call]\nmax_unit_tokens = 300\n")
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        units = [u for u in read_jsonl(work / "plan" / "units.jsonl") if u["path"] == "big.go"]
+        self.assertGreater(len(units), 1)
+        later = [u for u in units if u["start"] > 9]
+        self.assertTrue(later and all(u["header_end"] == 8 for u in later))
+        self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"
