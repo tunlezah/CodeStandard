@@ -102,6 +102,7 @@ and avoid-pattern hits in them are counted separately.
 | NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
 | DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
+| Import graph between module files | Rust | `use` paths and paths spelled out in the code (`crate::`, `super::`, `self::`), followed to the longest module that has a file; the library crates of a workspace are named from their `Cargo.toml`. A `#[path]` attribute is not followed. |
 | Large files cut at declarations, header repeated | Python, Go, Rust | `ast`; `lang_go.py`; `lang_rust.py`, which also cuts an `impl`, trait or module too large for one chunk at the items inside it. Other languages are cut by line count. |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.

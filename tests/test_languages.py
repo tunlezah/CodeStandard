@@ -1229,6 +1229,91 @@ class RustInnerTestsTest(Tmp):
         self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
 
 
+class RustGraphTest(Tmp):
+    FILES = {
+        "Cargo.toml": '[workspace]\nmembers = ["shop", "shop-store"]\n',
+        "shop/Cargo.toml": '[package]\nname = "shop"\n',
+        "shop/src/main.rs": "mod api;\nuse shop_store::Store;\nfn main() {}\n",
+        "shop/src/api/mod.rs": "mod routes;\nuse crate::api::routes::Route;\nuse shop_store::codec::Frame;\n",
+        "shop/src/api/routes.rs": "use super::super::main_helpers;\nuse super::Api;\nfn f() { crate::api::g(); }\n",
+        "shop-store/Cargo.toml": '[package]\nname = "shop-store"\n',
+        "shop-store/build.rs": "fn main() {}\n",
+        "shop-store/src/lib.rs": "pub mod codec;\nmod error;\npub use self::error::Error;\n",
+        "shop-store/src/codec.rs": "use crate::Error;\nuse std::io::Read;\nuse serde::de::Visitor;\n",
+        "shop-store/src/error.rs": "use crate::codec::Frame;\n",
+        "shop-store/tests/api.rs": "mod common;\nuse shop_store::codec::Frame;\nuse crate::common::fixture;\n",
+        "shop-store/tests/common/mod.rs": "pub fn fixture() {}\n",
+        "shop-store/src/tests/deep.rs": "use crate::codec;\n",
+    }
+
+    def graph(self):
+        self.write_repo(self.FILES)
+        imports = {
+            path: lang_rust.measure(text, path)["imports"] for path, text in self.FILES.items() if path.endswith(".rs")
+        }
+        return imports, lang_rust.repo_graph(self.tmp / "repo", imports)
+
+    def test_a_file_reports_the_modules_it_uses(self):
+        imports, _ = self.graph()
+        # the standard crates are cut to their name; other paths are kept down to the module
+        self.assertEqual(imports["shop-store/src/codec.rs"], ["crate", "serde::de", "std"])
+        self.assertEqual(imports["shop/src/api/routes.rs"], ["crate::api::g", "super", "super::super::main_helpers"])
+        self.assertEqual(imports["shop-store/src/lib.rs"], ["self::error"])
+
+    def test_paths_are_followed_to_the_file_of_the_longest_module(self):
+        _, (edges, cycles) = self.graph()
+        self.assertEqual(
+            {path: sorted(targets) for path, targets in edges.items() if targets},
+            {
+                "shop/src/main.rs": ["shop-store/src/lib.rs"],
+                "shop/src/api/mod.rs": ["shop-store/src/codec.rs", "shop/src/api/routes.rs"],
+                # super::super from api::routes is the crate root; crate::api::g is a function of api
+                "shop/src/api/routes.rs": ["shop/src/api/mod.rs", "shop/src/main.rs"],
+                "shop-store/src/lib.rs": ["shop-store/src/error.rs"],
+                "shop-store/src/codec.rs": ["shop-store/src/lib.rs"],
+                "shop-store/src/error.rs": ["shop-store/src/codec.rs"],
+                # a file in tests/ is a crate of its own: crate:: is that file, and the library is named
+                "shop-store/tests/api.rs": ["shop-store/src/codec.rs", "shop-store/tests/common/mod.rs"],
+                # a tests directory inside src is a module of the library
+                "shop-store/src/tests/deep.rs": ["shop-store/src/codec.rs"],
+            },
+        )
+        self.assertEqual(
+            cycles,
+            [
+                ["shop-store/src/codec.rs", "shop-store/src/error.rs", "shop-store/src/lib.rs"],
+                ["shop/src/api/mod.rs", "shop/src/api/routes.rs"],
+            ],
+        )
+
+    def test_module_places(self):
+        places = lang_rust.module_trees(sorted(self.FILES))
+        self.assertEqual(places["shop/src/api/routes.rs"], ("shop/src", ("api", "routes")))
+        self.assertEqual(places["shop/src/api/mod.rs"], ("shop/src", ("api",)))
+        self.assertEqual(places["shop-store/src/lib.rs"], ("shop-store/src", ()))
+        self.assertEqual(places["shop-store/tests/api.rs"], ("shop-store/tests", ()))
+        self.assertEqual(places["shop-store/tests/common/mod.rs"], ("shop-store/tests", ("common",)))
+        self.assertEqual(places["shop-store/src/tests/deep.rs"], ("shop-store/src", ("tests", "deep")))
+        self.assertEqual(lang_rust.module_trees(["src/bin/tool.rs", "src/lib.rs"])["src/bin/tool.rs"], ("src/bin", ()))
+
+    def test_crate_names_come_from_the_manifest_beside_the_library(self):
+        self.write_repo(self.FILES)
+        names = lang_rust.crate_names(self.tmp / "repo", sorted(self.FILES))
+        self.assertEqual(names, {"shop_store": "shop-store/src"})  # shop has no lib.rs: nothing can name it
+
+    def test_the_outline_and_the_metrics_carry_the_graph(self):
+        config = self.write_repo(self.FILES)
+        self.assertEqual(main(["--config", config, "inventory"]), 0)
+        self.assertEqual(main(["--config", config, "measure"]), 0)
+        work = self.tmp / "stdx-work"
+        graph = json.loads((work / "metrics" / "a.json").read_text())["import_graphs"]["rust"]
+        self.assertEqual((graph["unit"], graph["modules"], graph["edges"]), ("files", 10, 11))
+        self.assertEqual(len(graph["cycles"]), 2)
+        outline = (work / "plan" / "outline" / "a.txt").read_text()
+        self.assertIn("RUST IMPORT GRAPH: 10 files, 11 internal imports, 2 import cycles", outline)
+        self.assertIn("most imported: shop-store/src/codec.rs (by 4 files)", outline)
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"

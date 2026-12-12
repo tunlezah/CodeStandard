@@ -6,11 +6,14 @@ groups it is inside, which tells a method from a free function and test code fro
 """
 
 import re
+import tomllib
+from collections import defaultdict
 
 from .inventory import file_role
 from .lang_common import chunk_at, coverage, tally
+from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
-from .util import est_tokens, name_case
+from .util import est_tokens, name_case, safe_read_text
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
@@ -29,6 +32,15 @@ LET_TUPLE = re.compile(r"\blet\s*\(([^()=;]*)\)\s*(?::[^=;]*)?=")
 FOR = re.compile(r"\bfor\s+(?:mut\s+)?((?:r#)?[^\W\d]\w*)\s+in\b")
 # the first segments of a path that names something in the crate itself
 OWN_PATHS = ("crate", "self", "super")
+# a path into the crate written out where it is used, with no use declaration: crate::util::clamp(x)
+OWN_PATH = re.compile(r"(?<![\w:])(?:crate|super)(?:::(?:r#)?[^\W\d]\w*)+")
+# crates every Rust program has; which of their modules a file uses says nothing about the repo's design
+STANDARD_CRATES = ("std", "core", "alloc")
+# what one node of the import graph is: a module kept in a file of its own
+GRAPH_UNIT = "files"
+# the files a crate's module tree starts from, and the directories in which cargo builds every file as a crate
+ROOT_FILES = ("lib.rs", "main.rs")
+TARGET_DIRS = ("tests", "examples", "benches")
 
 # a lifetime or a raw identifier is one token; -> and => are kept whole so their '>' closes nothing
 CODE = re.compile(
@@ -663,19 +675,20 @@ def module_of(path):
     return "::".join(parts[: max(kept, 1)])
 
 
-def imports(found):
+def imports(found, code, starts):
     """Return the modules a file uses, test code left out.
 
-    A path into the crate itself is kept down to its module, as the file's module would write it;
-    a path into another crate is cut to the crate's name.
+    A path is cut down to its module and written as the file's own module would write it. Paths
+    into the crate that are spelled out in the code, with no use declaration, count as well. The
+    standard crates are cut to their name.
     """
+    used = [(path, line) for path, line in found["uses"]]
+    used += [(match.group(), line_of(starts, match.start())) for match in OWN_PATH.finditer(code)]
     out = set()
-    for path, line in found["uses"]:
-        if in_spans(line, found["test_spans"]):
-            continue
-        own = relative_to_file(path, line, found)
+    for path, line in used:
+        own = "" if in_spans(line, found["test_spans"]) else relative_to_file(path, line, found)
         if own:
-            out.add(module_of(own) if own.split("::")[0] in OWN_PATHS else own.split("::")[0])
+            out.add(own.split("::")[0] if own.split("::")[0] in STANDARD_CRATES else module_of(own))
     return sorted(out)
 
 
@@ -748,7 +761,7 @@ def measure(text, path=""):
         "answers": found_answers,
         "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
         "symbols": outline_symbols(found),
-        "imports": imports(found),
+        "imports": imports(found, code, starts),
     }
 
 
@@ -802,3 +815,104 @@ def chunk(text, max_tokens):
         hard.add(first)
         hard.update(top for top in tops if top > last)
     return header_end, chunk_at(lines, header_end, sorted(cuts), max_tokens, hard)
+
+
+def module_trees(paths):
+    """Return {path: (tree root, module path)} for the repo's Rust files.
+
+    The tree root is the directory a crate's modules are counted from: the nearest directory above
+    the file that holds lib.rs or main.rs. In src/bin and in a tests, examples or benches directory
+    outside any such tree, cargo builds each file as a crate of its own; those files get the empty
+    module path, and the modules below them are counted from that directory. The module path is a
+    tuple of names: ('hir', 'print') for src/hir/print.rs and for src/hir/print/mod.rs.
+    """
+    by_dir = defaultdict(set)
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        by_dir[folder].add(name)
+    placed = {}
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        parts = folder.split("/") if folder else []
+        depths = range(len(parts), -1, -1)
+        binaries = next((d for d in depths if d >= 2 and parts[d - 2 : d] == ["src", "bin"]), None)
+        crate = next((d for d in depths if by_dir["/".join(parts[:d])] & set(ROOT_FILES)), None)
+        target = next((d for d in depths if d and parts[d - 1] in TARGET_DIRS), None)
+        if binaries is not None and (crate is None or crate < binaries):
+            crate, target = None, binaries
+        root = crate if crate is not None else target if target is not None else len(parts)
+        own_crate = crate is None and target is not None and root == len(parts)
+        named = [] if name in ("mod.rs",) + ROOT_FILES or own_crate else [name[:-3]]
+        placed[path] = ("/".join(parts[:root]), tuple(parts[root:] + named))
+    return placed
+
+
+def crate_names(root, paths):
+    """Return {crate name: tree root} for the library crates of the repo, read from their Cargo.toml.
+
+    A library crate is a directory with a lib.rs; its manifest lies beside it or one directory up.
+    The name is the one other crates write in a path: the package name with '-' turned into '_',
+    or the name the [lib] table gives.
+    """
+    names = {}
+    for tree in sorted(path.rpartition("/")[0] for path in paths if path.rpartition("/")[2] == "lib.rs"):
+        for folder in dict.fromkeys((tree, tree.rpartition("/")[0])):
+            text = safe_read_text(root, f"{folder}/Cargo.toml".lstrip("/"))
+            if text is None:
+                continue
+            try:
+                manifest = tomllib.loads(text)
+            except tomllib.TOMLDecodeError:
+                break
+            name = manifest.get("lib", {}).get("name") or manifest.get("package", {}).get("name")
+            if isinstance(name, str):
+                names.setdefault(name.replace("-", "_"), tree)
+            break
+    return names
+
+
+def import_graph(file_imports, crates):
+    """Resolve what each Rust file uses to the repo's own module files.
+
+    file_imports maps a file to the paths measure() reports; crates maps a library crate's name to
+    its tree root. Returns (edges, cycles): edges maps each file to the files it uses. A path is
+    followed to the longest module that has a file of its own, so crate::hir::print::Printer leads
+    to src/hir/print.rs, and crate::Error to the crate's root file. Rust allows modules to use each
+    other in a circle; a cycle here is a fact about the design, not an error.
+    """
+    trees = module_trees(sorted(file_imports))
+    modules = {}
+    for path, place in sorted(trees.items()):
+        own_crate = not place[1] and not path.endswith(("/mod.rs", "/lib.rs", "/main.rs", "lib.rs", "main.rs"))
+        if not own_crate:
+            modules.setdefault(place, path)
+    edges = {path: set() for path in file_imports}
+    for path, used in file_imports.items():
+        tree, here = trees[path]
+        for name in used:
+            parts = name.split("::")
+            if parts[0] == "crate":
+                home, wanted, least = tree, parts[1:], 0
+            elif parts[0] == "self":
+                home, wanted, least = tree, list(here) + parts[1:], len(here) + 1
+            elif parts[0] == "super":
+                ups = next((i for i, part in enumerate(parts) if part != "super"), len(parts))
+                if ups > len(here):
+                    continue
+                home, wanted, least = tree, list(here[: len(here) - ups]) + parts[ups:], len(here) - ups
+            elif parts[0] in crates:
+                home, wanted, least = crates[parts[0]], parts[1:], 0
+            else:
+                continue
+            for length in range(len(wanted), least - 1, -1):
+                target = modules.get((home, tuple(wanted[:length])))
+                if target:
+                    if target != path:
+                        edges[path].add(target)
+                    break
+    return edges, _cycles(edges)
+
+
+def repo_graph(root, file_imports):
+    """Return (edges, cycles) for the Rust files of the repo at root. See import_graph."""
+    return import_graph(file_imports, crate_names(root, sorted(file_imports)))

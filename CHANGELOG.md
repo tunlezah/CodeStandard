@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The repo outline carries an import graph for Rust: which module files use which, with the cycles and the most
+  used modules. A path is followed to the longest module that has a file of its own, from `use` declarations
+  and from paths spelled out in the code; `super` and `self` are counted from the inline module they stand in;
+  a file in `tests/`, `examples/`, `benches/` or `src/bin/` is a crate of its own; and the library crates of a
+  workspace are found by the name in their `Cargo.toml`. (Backlog item 21.)
+- A Rust file reports the modules it uses, not every item: `crate::read` for `crate::read::{Fused, IoRead}`.
 - The tally counts every file a script answered about as asked. A script also answers a source question from
   the helpers of a test file, and a test question from the tests inside a Rust source file; those files were
   missing from "files asked", so more files could show evidence than were asked.
