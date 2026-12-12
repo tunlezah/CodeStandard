@@ -607,7 +607,7 @@ def macro_kind(body, literals, function_like):
 
     body is the text after the name with comments and literals blanked; literals says whether a
     string or a character stood in it. A flag has no value. A constant is a number, a literal or
-    arithmetic on other constants; an alias is another name; everything else is code.
+    arithmetic on other constants; an alias is another name or a type; everything else is code.
     """
     if function_like:
         return "function"
@@ -616,11 +616,16 @@ def macro_kind(body, literals, function_like):
         return "constant" if literals else "flag"
     if len(words) == 1 and is_name(words[0], KEYWORDS["cpp"]) and not is_macro_name(words[0]):
         return "alias"
+    if len(words) == 3 and words[1:] == ["(", ")"]:  # HASHER(): the value of a call is not seen
+        return "code"
     plain = all(
         word[0].isdigit() or word in CONSTANT_WORDS or is_macro_name(word) or word in "()+-*/%<>&|^~!?:,"
         or word.endswith("_t")
         for word in words
     )
+    valued = literals or any(word[0].isdigit() or word == "sizeof" or is_macro_name(word) for word in words)
+    if plain and not valued:  # void, unsigned int: a type, not a value
+        return "alias"
     return "constant" if plain else "code"
 
 

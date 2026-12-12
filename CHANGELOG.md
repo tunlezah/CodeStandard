@@ -14,8 +14,16 @@
   and BoringSSL's headers that clang reads without the build's flags, every function, parameter list, local
   variable, type, field, constant, typedef, macro and include is read the same (13,239 functions, 17,332
   local variables); 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ, each behind
-  a macro that has two meanings. No file of the 1,116 is left unread. The stages do not use the reader yet.
-  (Part of backlog items 3 and 4.)
+  a macro that has two meanings. No file of the 1,116 is left unread. (Part of backlog items 3 and 4.)
+- The measure stage reads C with this reader. Scripts now answer NAM-01 to NAM-04 and DOC-01 for C: local
+  variables and doc comments are newly measured, and function, type and constant names come from the
+  declarations rather than line patterns. Each file is read with the macros of the files it includes, and a
+  function in a `.c` file is documented by a comment at its definition or at its declaration in a header. A
+  capitals or PascalCase prefix (`ZSTD_`, `ZstdCompressor_`) is set aside before a function name is judged. C
+  settles TYP-01, STR-01, STR-02, ERR-02 and TYP-07, which are no longer asked. Function lengths are now
+  measured for C, and the outline's symbols and includes come from the reader. On six C repos (brotli,
+  hiredis, lz4, psutil, uwsgi, python-zstandard) the plan asks the model 2,162 C questions instead of 2,484,
+  in the same 664 calls. C++ keeps the regular expressions, now in `lang_cpp.py`.
 - A `.h` file is C or C++ by what it holds, not always C. Anything a C compiler would refuse makes it C++: a
   class, a namespace, a template, an access label, `std::`, a C++ cast, or a standard header named without
   `.h`. What stands under `#ifdef __cplusplus` does not count, and an `extern "C"` wrapper there marks a header

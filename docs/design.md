@@ -90,7 +90,8 @@ and avoid-pattern hits in them are counted separately.
 | --- | --- | --- |
 | NAM-05 file-name case, TST-01 test location | all | from paths |
 | NAM-01 to NAM-04 naming case | Python | `ast` |
-| NAM-01, NAM-03, NAM-04 naming case | C and C++ | Conservative regex for function names, type declarations and `#define` names |
+| NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | C | `lang_c.py`: declarations read by `lang_cfamily.py`, checked against libclang. A prefix in capitals or a type's PascalCase name (`ZSTD_compressBound`, `Reader_init`) is set aside before a function name is judged. |
+| NAM-01, NAM-03, NAM-04 naming case | C++ | `lang_cpp.py`: conservative regex for function names, type declarations and `#define` names |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage | Go | `lang_go.py`: declarations read from the tokens of `lexing.py`, checked against `go/parser` |
 | NAM-01 to NAM-04 naming, DOC-01 doc comment coverage, TST-01 tests inside a source file | Rust | `lang_rust.py`: items read from the tokens of `lexing.py`, checked against `syn`. Test code, and names that a C interface decides, are not judged. |
 | DOC-01 doc comment coverage, TYP-01 annotation coverage | Python | `ast` |
@@ -98,7 +99,7 @@ and avoid-pattern hits in them are counted separately.
 | DEP-05 version pinning | Rust | `cargo.py`: every dependency table of every `Cargo.toml`, read with `tomllib`. A bare `"1.2"` is a range, as cargo reads it; only `=1.2.3` or a git revision or tag is exact. Crates given by path or inherited from the workspace are not counted. |
 | Indent, line length, comment share, file length | all | line scan |
 | Function length, import graph and cycles | Python | `ast` |
-| Function length | Go, Rust | `lang_go.py`, `lang_rust.py` |
+| Function length | Go, Rust, C | `lang_go.py`, `lang_rust.py`, `lang_c.py` |
 | GO-01 to GO-17: initialisms, receiver names, error wrapping and comparison, panics, context placement, named results, init, `any`, logging package, goroutine waiting, unsafe and cgo, test package, assertion library, test names, vendoring, replace directives | Go | `pack_go.py`, from the declarations, the blanked code, the imports and `go.mod` |
 | NAM-07 boolean prefixes, TST-06 table-driven tests | Go | `pack_go.py`: parameter, result and field types; subtests run in a range loop |
 | DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions with a reason | Go | `lang_common.py`, from the comments the lexer finds |
@@ -140,8 +141,15 @@ for the preprocessor:
 What this does not know: a function or type that a macro call writes whole (`DEFINE_STACK_OF(X)`), the
 macros of headers outside the repo, and which of two definitions of a macro the build takes. A file in
 which a bracket has no partner after all this is counted as unparsed. `tools/validate/check_structure.py c`
-compares the reading with libclang's. The measurer for C still answers from the regular expressions of
-`lang_c.py`; it moves to this reader next.
+compares the reading with libclang's.
+
+The C measurer, `lang_c.py`, answers from this reading. It reads each file with the macros of the
+files it includes, so `LOCAL int f(void)` is static when a header in the repo defines `LOCAL`. A
+function in a `.c` file counts as documented when it has a comment at its definition or at its
+declaration in one of the repo's headers; a header counts the functions it declares without
+`static`. A constant is a `#define` with a value, an enumerator or a `const` variable; a macro whose
+body is a type (`#define API void`) or a call without arguments is not one. Names of functions that
+a macro writes (`TEST(a, b) { ... }`) and `main` are not judged.
 
 The Rust pack counts only what the code chose. A method of a trait implementation is left out of the
 error-type question, because `FromStr` or `Read` wrote its signature; so is an error type that is a type
@@ -168,7 +176,9 @@ Rust settles six: types are always declared, a binding is immutable unless marke
 private unless marked `pub`, a module exports only what it marks, there is no inheritance, and a value
 is released when its owner goes out of scope. A Rust file whose brackets do not pair is not valid Rust;
 it is counted as unparsed and gets no script answer.
-C/C++ local-variable naming (NAM-02) and all other language packs remain unmeasured until validated.
+C settles five: every parameter and result has a declared type, and there are no classes, no
+inheritance, no exceptions and no comprehensions. C++ naming is still read by regular expressions in
+`lang_cpp.py`, and its local-variable naming (NAM-02) is asked of the model.
 
 ## Finding what the team avoids
 
