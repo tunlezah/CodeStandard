@@ -2,10 +2,11 @@
 
 import re
 
+from . import pack_c
 from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve_include, scan, shared_view
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
-from .lexing import code_lines, comments
+from .lexing import code_lines, comments, line_starts, mask
 from .util import name_case, regular_files, safe_read_text
 
 # what a node of the include graph is: a .c file with its header, or a file alone
@@ -13,7 +14,7 @@ GRAPH_UNIT = "modules"
 # the endings that mark a header as the private part of the module of the same name: store_internal.h
 PRIVATE_HEADERS = ("_internal", "_private", "_priv", "_impl", "_int", "_inl", "-inl")
 # question ids this module answers without a model
-MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
+MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | pack_c.MEASURED
 # questions C itself settles: they are not asked, and no practice is reported for them
 DECIDED = {
     "TYP-01": "C is statically typed: every parameter and result has a declared type.",
@@ -26,7 +27,12 @@ DECIDED = {
 SOURCES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh")
 # files that are only ever included, and so are in no inventory
 INCLUDED_ONLY = (".inc", ".def", ".inl")
-NO_CONTEXT = {"edges": {}, "bodies": {}, "declared": set(), "documented": set()}
+NO_CONTEXT = {
+    "repo": False, "edges": {}, "bodies": {}, "declared": set(), "documented": set(), "prototyped": {},
+    "typedef_tags": set(), "type_names": set(), "constants": set(),
+}
+# a name followed by its parameters, in a declaration at the top level of a file
+CALLED = re.compile(r"([A-Za-z_]\w*)\s*\(")
 # a directive that opens a conditional group: what follows it directly belongs with it
 OPENS_GROUP = re.compile(r"\s*#\s*if(?:n?def)?\b")
 
@@ -47,14 +53,43 @@ def is_documented(function, trailing):
     return function["doc"] or (function["body"] is None and function["end"] in trailing)
 
 
+def prototyped_names(text):
+    """Return the names that a C file's top level declares as functions without static or a body:
+    'int helper(int);' and 'extern int helper(int);'. A macro called in such a declaration is
+    named too, which does no harm: the names only tell where a function is declared."""
+    code = pack_c.without_directives(mask(text, "c"))
+    top, depth = [], 0
+    for char in code:
+        if char == "{":
+            depth += 1
+            if depth == 1:
+                top.append("{}")
+        elif char == "}":
+            depth = max(0, depth - 1)
+        elif not depth:
+            top.append(char)
+    names, parts = set(), re.split(r"(;|\{\})", "".join(top))
+    for statement, ending in zip(parts[::2], parts[1::2]):
+        statement = statement.strip()
+        words = statement.split()
+        if ending == ";" and words and words[0] not in ("static", "typedef") and statement.endswith(")"):
+            names.update(match.group(1) for match in CALLED.finditer(statement) if match.start() > 0)
+    return names
+
+
 def repo_context(root, files):
     """Return what the reading of one C file needs from the repo's other files. files are the repo's
     in-scope code files as (path, language) pairs.
 
-      edges       {file: [the repo files it includes]}
-      bodies      {file: {macro: [the words of each of its definitions]}}
-      declared    the names of the functions that a C header declares
-      documented  those of them with a comment at the declaration
+      repo          True: the context of a whole repo, which NO_CONTEXT is not
+      edges         {file: [the repo files it includes]}
+      bodies        {file: {macro: [the words of each of its definitions]}}
+      declared      the names of the functions that a C header declares
+      documented    those of them with a comment at the declaration
+      prototyped    {name: the .c files that declare it as a function without static or a body}
+      typedef_tags  the struct and union tags that a C header gives a typedef name
+      type_names    the typedef names and tags that C headers declare
+      constants     the enumerators that C headers declare
 
     Files that are only ever included (.inc, .def, .inl) are read for their macros although no
     inventory lists them.
@@ -62,21 +97,38 @@ def repo_context(root, files):
     languages = dict(files)
     listed = [path for path in languages if path.endswith(SOURCES)]
     listed += [path for path in regular_files(root) if path.endswith(INCLUDED_ONLY)]
-    includes, bodies, declared, documented = {}, {}, set(), set()
+    includes, bodies, declared, documented, prototyped = {}, {}, set(), set(), {}
+    tags, type_names, constants = set(), set(), set()
     for path in listed:
         text = safe_read_text(root, path)
         if text is None:
             continue
         includes[path], bodies[path] = shared_view(text, "c")
+        if languages.get(path) == "c" and path.endswith(".c"):
+            for name in prototyped_names(text):
+                prototyped.setdefault(name, set()).add(path)
         if languages.get(path) == "c" and path.endswith(".h"):
-            trailing = trailing_comment_lines(text)
-            for function in scan(text, "c")["functions"]:
+            trailing, found = trailing_comment_lines(text), scan(text, "c")
+            for function in found["functions"]:
                 if not function["static"] and not function["macro"]:
                     declared.add(function["name"])
                     if is_documented(function, trailing):
                         documented.add(function["name"])
-    edges = include_edges(includes, list(includes))
-    return {"edges": edges, "bodies": bodies, "declared": declared, "documented": documented}
+            tags.update(pack_c.TYPEDEF_TAG.findall(found["code"]))
+            type_names.update(alias["name"] for alias in found["typedefs"])
+            type_names.update(kind["name"] for kind in found["types"] if kind["name"])
+            constants.update(name for kind in found["types"] for name, _ in kind["enumerators"])
+    return {
+        "repo": True,
+        "edges": include_edges(includes, list(includes)),
+        "bodies": bodies,
+        "declared": declared,
+        "documented": documented,
+        "prototyped": prototyped,
+        "typedef_tags": tags,
+        "type_names": type_names,
+        "constants": constants,
+    }
 
 
 def unprefixed(name):
@@ -191,8 +243,9 @@ def measure(text, path="", context=None):
     if not found["balanced"]:
         return None
     includes = [f"<{entry['path']}>" if entry["system"] else f'"{entry["path"]}"' for entry in found["includes"]]
+    idioms = pack_c.measure(found, text, line_starts(text), path, context)
     return {
-        "answers": name_answers(found) + doc_answers(found, text, path, context),
+        "answers": name_answers(found) + doc_answers(found, text, path, context) + idioms,
         "function_lines": [f["end"] - f["line"] + 1 for f in found["functions"] if f["body"]],
         "symbols": outline_symbols(found),
         "imports": includes,

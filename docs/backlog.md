@@ -76,6 +76,9 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 7. Write a C language pack of 10 to 15 questions
 
+- **Status:** Done, with 24 questions, C-01 to C-24, answered by `src/stdx/pack_c.py`. Of the candidates, const
+  correctness is not measured: whether a function writes through a pointer needs more than a reading of
+  declarations. Integer overflow is covered only where a size is multiplied inside `malloc` (C-06).
 - **Priority:** 2
 - **Why.** Same as the Python pack. For a security team the C pack should lean on memory safety habits.
 - **Files.** src/stdx/data/questions.csv

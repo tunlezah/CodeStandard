@@ -13,7 +13,7 @@ from stdx.cli import main
 from stdx.inventory import header_language
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
-from stdx.util import read_jsonl
+from stdx.util import read_json, read_jsonl, read_text
 
 LEGACY_C = """#include <string.h>
 /* strcpy(a, b) was used here once */
@@ -2149,6 +2149,23 @@ class CFamilyScanTest(unittest.TestCase):
             [("found", 1), ("all", 1), ("i", 2), ("total", 2), ("in", 3), ("visit", 4), ("tries", 6), ("state", 7)],
         )  # 'total += tries * i;' declares nothing
 
+    def test_where_each_local_variable_is_declared(self):
+        text = (
+            "int f(int n) {\n    int a = 0;\n    a = n;\n    int b = a;\n    for (int i = 0; i < n; i++) {\n"
+            "        int c = i;\n        a += c;\n        int d = 1;\n    }\n    LOCK_HELD\n    if (n) { int g; }\n"
+            "    return a;\n}\nint h(void) {\n    Py_BEGIN_ALLOW_THREADS\n    int k = 0;\n    return k;\n}\n"
+        )
+        placed = {f["name"]: f["placed"] for f in lang_cfamily.scan(text, "c")["functions"]}
+        # a block of its own starts afresh; a macro alone on a line is not a statement
+        self.assertEqual(
+            placed["f"],
+            [
+                ("a", 2, "top"), ("b", 4, "after_statement"), ("i", 5, "for"), ("c", 6, "top"),
+                ("d", 8, "after_statement"), ("g", 11, "top"),
+            ],
+        )
+        self.assertEqual(placed["h"], [("k", 16, "top")])
+
     def test_macros_includes_and_the_guard(self):
         kinds = {(m["name"], m["kind"]) for m in self.found["macros"]}
         self.assertLessEqual(
@@ -2293,6 +2310,105 @@ int main(void) { return 0; }
 STORE_REPO = {"src/store.h": STORE_H, "src/store.c": STORE_C, "src/port/defs.h": "#define LOCAL static\n"}
 
 
+IDIOMS_C = """/* orders.c: keeps the orders of one shop. */
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "orders.h"
+
+#define ORDER_NEW 1
+#define ORDER_PAID 2
+#define ORDER_SENT 3
+#define ORDER_MAX(a, b) ((a) > (b) ? (a) : (b))
+#define ORDER_LOG(...) fprintf(stderr, __VA_ARGS__)
+
+enum order_kind { KIND_ONE, KIND_TWO };
+
+typedef struct order {
+    uint32_t id;
+    long total;
+    size_t count;
+    int len;
+    bool is_paid;
+    bool done;
+} order_t;
+
+struct shelf {
+    unsigned short slots;
+};
+
+static int orders_seen = 0;
+const int order_limit = 8;
+
+/* NOLINT(bugprone-branch-clone) */
+#pragma GCC diagnostic ignored "-Wunused"
+
+/** Returns the order's total. @param o the order */
+static inline long order_total(const order_t *o) { return o->total; }
+
+int order_helper(int n)
+{
+    return n + 1;
+}
+
+static int order_copy(char *dst, const char *src, size_t n) {
+    char *buf = malloc(n * 2);
+    char *name = (char *)malloc(sizeof(order_t));
+    order_t *more = calloc(n, sizeof *more);
+    if (!buf)
+        goto fail;
+    memset(name, 0, n);
+    strcpy(dst, src);
+    buf = realloc(buf, n * 4);
+    char *grown = realloc(name, n);
+    int fresh = atoi(src);
+    for (int i = 0; i < 2; i++) {
+        fresh += i;
+    }
+    char stack[n + 1];
+    printf(src);
+    switch (fresh) {
+    case 1:
+        break;
+    }
+    switch (n) {
+    case 2:
+        break;
+    default:
+        break;
+    }
+    assert(fresh > 0);
+    system("ls");
+    pthread_create(0, 0, 0, 0);
+    snprintf(dst, n, "%d", fresh);
+    if (fresh) return -EINVAL;
+    return 0;
+fail:
+    return -1;
+}
+"""
+
+IDIOMS_TEST_C = """#include <cmocka.h>
+#include "orders.h"
+
+// TODO(ana): cover refunds
+static void test_order_total(void **state) {
+    assert_int_equal(order_total(0), 0);
+}
+"""
+
+LINKAGE_REPO = {
+    "src/orders.h": "int order_public(void);\n",
+    "src/orders.c": (
+        '#include "orders.h"\nint order_public(void) { return 1; }\nstatic int order_hidden(void) { return 2; }\n'
+        "int order_loose(void) { return 3; }\nint order_shared(void) { return 4; }\n"
+        "PyMODINIT_FUNC PyInit_orders(void) { return 0; }\nint main(void) { return 0; }\n"
+    ),
+    "src/report.c": "extern int order_shared(void);\nint report(void) { return order_shared(); }\n",
+}
+
+
 def c_file_with_functions(count):
     """Return a C file with a header and count documented functions of ten lines each; every third
     sits in an #ifdef group and every fifth is led by a macro call on the line above."""
@@ -2397,6 +2513,139 @@ class CGraphTest(Tmp):
         self.assertIn("C IMPORT GRAPH: 8 modules, 6 internal imports, 1 import cycles", outline)
         self.assertIn("cycle: src/orders.[ch] <-> src/stock.[ch]", outline)
         self.assertIn("most imported: src/orders.[ch] (by 2 modules)", outline)
+
+
+class CPackTest(Tmp):
+    def options(self, text, path, context=None):
+        found = {}
+        for qid, option, line, anchor in lang_c.measure(text, path, context)["answers"]:
+            found.setdefault(qid, {})[option] = (line, anchor)
+        return found
+
+    def test_memory_and_strings_are_read_from_the_calls(self):
+        found = self.options(IDIOMS_C, "src/orders.c")
+        self.assertEqual(found["C-03"], {"unbounded": (50, "strcpy")})
+        # buf is tested before it is used; name is handed to memset first; more is never used again
+        self.assertEqual(found["C-04"], {"checked": (44, "buf"), "not_checked": (45, "name")})
+        self.assertEqual(found["C-05"], {"same_pointer": (51, "buf"), "temporary": (52, "grown")})
+        self.assertEqual(
+            found["C-06"], {"multiplied_in_malloc": (44, "malloc"), "calloc_or_reallocarray": (46, "calloc")}
+        )
+        self.assertEqual(found["C-19"], {"the_type": (45, "sizeof"), "the_object": (46, "sizeof")})
+        self.assertEqual(found["C-20"], {"not_cast": (44, "malloc"), "cast": (45, "malloc")})
+        self.assertEqual(found["C-13"], {"atoi_family": (53, "atoi")})
+        self.assertEqual(found["C-14"], {"variable_format": (58, "printf(src")})
+        self.assertEqual(found["C-23"], {"used": (57, "char stack[n + 1];")})
+        self.assertEqual(found["TYP-08"], {"format_call": (72, "snprintf")})
+        self.assertEqual(found["DEP-04"], {"shell_string": (70, "system")})
+
+    def test_control_flow_and_layout_are_read_from_the_code(self):
+        found = self.options(IDIOMS_C, "src/orders.c")
+        self.assertEqual(found["C-02"], {"cleanup_label": (48, "goto fail")})
+        self.assertEqual(found["C-15"], {"default_missing": (59, "switch"), "default_present": (63, "switch")})
+        self.assertEqual(found["C-16"], {"unbraced": (47, "if"), "braced": (54, "for")})
+        # order_total is written on one line and says nothing about where a brace goes
+        self.assertEqual(found["C-17"], {"own_line": (39, "{"), "same_line": (43, "{")})
+        self.assertEqual(found["C-18"], {"next_to_name": (36, "order_t *o")})
+        self.assertEqual(
+            found["C-21"], {"top_of_block": (44, "buf"), "after_statements": (52, "grown"), "in_for_header": (54, "i")}
+        )
+        self.assertEqual(found["C-24"], {"negative_errno": (73, "return -EINVAL;"), "minus_one": (76, "return -1;")})
+        self.assertEqual(found["ERR-08"], {"used": (69, "assert")})
+        self.assertEqual(found["TYP-10"], {"threads": (2, "pthread.h")})
+
+    def test_types_names_and_comments_are_read_from_the_declarations(self):
+        found = self.options(IDIOMS_C, "src/orders.c")
+        self.assertEqual(found["C-07"], {"stdint": (17, "uint32_t"), "plain_types": (18, "long")})
+        self.assertEqual(found["C-08"], {"size_t": (19, "count"), "signed_int": (20, "len")})
+        self.assertEqual(found["C-10"], {"typedef": (16, "order"), "tag_only": (25, "shelf")})
+        # ORDER_LOG takes variable arguments and could not be a function
+        self.assertEqual(
+            found["C-11"], {"function_like_macros": (11, "ORDER_MAX"), "static_inline": (36, "order_total")}
+        )
+        self.assertEqual(found["C-12"], {"block_comments": (1, "/*")})
+        self.assertEqual(found["NAM-07"], {"prefixed": (21, "is_paid"), "not_prefixed": (22, "done")})
+        self.assertEqual(found["DOC-02"], {"javadoc_doxygen": (35, "/** Returns the order's total. @param o ")})
+        self.assertEqual(found["TYP-02"], {"present": (29, "orders_seen")})  # order_limit is const
+        self.assertEqual(found["TYP-06"], {"enums": (14, "order_kind"), "string_or_int_literals": (8, "ORDER_NEW")})
+        # neither the NOLINT nor the pragma under it says why
+        self.assertEqual(found["SEC-06"], {"without_reason": (32, "NOLINT(bugprone-branch-clone) */")})
+
+    def test_every_answer_cites_a_line_that_holds_its_anchor(self):
+        for text, path in ((IDIOMS_C, "src/orders.c"), (IDIOMS_TEST_C, "tests/test_orders.c")):
+            lines = text.splitlines()
+            for qid, option, line, anchor in lang_c.measure(text, path)["answers"]:
+                if line:
+                    self.assertIn(anchor, lines[line - 1], (qid, option))
+
+    def test_a_check_may_be_a_condition_a_comparison_or_a_checking_macro(self):
+        text = (
+            "void f(int n) {\n    char *a, *b, *c, *d;\n    if ((a = malloc(n)) == NULL) return;\n"
+            "    b = malloc(n);\n    CHECK_ALLOC(b);\n    c = malloc(n);\n    ok = c != NULL;\n"
+            "    d = malloc(n);\n    MEMZERO(d, n);\n}\nchar *g(int n) {\n    char *e = malloc(n);\n    return e;\n}\n"
+        )
+        found = self.options(text, "src/f.c")
+        # a macro named for checking checks; MEMZERO only uses d; returning e hands the check to the caller
+        self.assertEqual(found["C-04"], {"checked": (3, "a"), "not_checked": (8, "d")})
+        lines = [line for qid, option, line, _ in lang_c.measure(text, "src/f.c")["answers"] if qid == "C-04"]
+        self.assertEqual(sorted(lines), [3, 8])
+
+    def test_a_literal_a_format_macro_and_a_translated_literal_are_all_literal_formats(self):
+        text = 'void f(int n) {\n    fprintf(stderr, "%d", n);\n    printf(FMT_ROW, n);\n    printf(_("row"));\n}\n'
+        self.assertEqual(self.options(text, "src/f.c")["C-14"], {"literal_only": (2, "fprintf")})
+        with_reason = '/* the generated tables are large on purpose */\n#pragma GCC diagnostic ignored "-Woverlength"\n'
+        pragma = '#pragma GCC diagnostic ignored "-Woverle'
+        self.assertEqual(self.options(with_reason, "src/t.c")["SEC-06"], {"with_reason": (2, pragma)})
+
+    def test_a_file_with_code_and_none_of_a_thing_says_so(self):
+        found = self.options("int f(int n) { return n; }\n", "src/f.c")
+        self.assertEqual(
+            {qid: set(found[qid]) for qid in ("C-02", "C-03", "C-23", "ERR-08", "TYP-02")},
+            {"C-02": {"not_used"}, "C-03": {"neither"}, "C-23": {"not_used"}, "ERR-08": {"not_used"},
+             "TYP-02": {"absent"}},
+        )
+        self.assertNotIn("C-02", self.options("int f(int n);\n", "src/f.h"))  # a prototype has no code
+
+    def test_a_test_file_answers_only_the_questions_about_tests_and_comments(self):
+        found = self.options(IDIOMS_TEST_C, "tests/test_orders.c")
+        self.assertEqual(found["C-22"], {"cmocka": (1, "cmocka.h")})
+        self.assertEqual(found["DOC-07"], {"with_owner_or_ticket": (4, "TODO(ana): cover refunds")})
+        self.assertEqual(found["C-12"], {"line_comments": (4, "//")})
+        self.assertFalse({"C-02", "C-03", "C-17", "C-21", "ERR-08", "TYP-02"} & set(found))
+        plain = self.options("int test_one(void) { return 0; }\n", "tests/test_one.c")
+        self.assertEqual(plain["C-22"], {"own_macros_or_assert": (0, "")})
+
+    def test_a_function_is_judged_static_only_against_what_the_repo_declares(self):
+        self.write_repo(LINKAGE_REPO)
+        context = lang_c.repo_context(self.tmp / "repo", [(path, "c") for path in LINKAGE_REPO])
+        self.assertEqual(context["prototyped"]["order_shared"], {"src/report.c"})
+        found = self.options(LINKAGE_REPO["src/orders.c"], "src/orders.c", context)
+        # order_public is in the header, order_shared is declared by report.c, PyInit_orders carries an
+        # export macro and main is main: only order_hidden and order_loose are judged
+        self.assertEqual(found["C-09"], {"static": (3, "order_hidden"), "not_static": (4, "order_loose")})
+        self.assertNotIn("C-09", self.options(LINKAGE_REPO["src/orders.c"], "src/orders.c"))  # not without the repo
+
+    def test_the_top_level_prototypes_of_a_source_file_are_found(self):
+        text = (
+            "#define DECL(x) int x(void);\nextern int shared(void);\nint other(int a);\nstatic int hidden(void);\n"
+            "typedef int (*handler)(int);\nint (*hook)(int);\nint defined(void) { int inner(void); return 0; }\n"
+            "struct s { int f(void); };\n"
+        )
+        self.assertEqual(lang_c.prototyped_names(text), {"shared", "other"})
+
+    def test_a_c_repo_asks_the_model_nothing_the_pack_answers(self):
+        files = {**STORE_REPO, "src/orders.c": IDIOMS_C, "src/orders.h": "int order_helper(int n);\n"}
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        self.assertEqual(main(["--config", config, "check"]), 0)
+        work = self.tmp / "stdx-work"
+        asked = {q for call in read_jsonl(work / "plan" / "calls.jsonl") if call["lang"] == "c" for q in call["qids"]}
+        self.assertEqual({q for q in asked if q.startswith("C-")}, set())
+        self.assertFalse({"DOC-02", "TYP-06", "TYP-08", "DEP-04", "ERR-08", "TYP-02"} & asked)
+        tallies = read_json(work / "tallies" / "tallies.json")["languages"]["c"]
+        self.assertEqual((tallies["C-12"]["winner"], tallies["C-12"]["sources"]), ("block_comments", ["script"]))
+        self.assertEqual(tallies["C-03"]["standing"], "split")  # store.c calls none, orders.c calls strcpy
+        self.assertIn("#### C-12", read_text(work / "out" / "CODING_STANDARD.md"))
 
 
 class CMeasureTest(Tmp):
