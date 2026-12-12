@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check stdx's reading of declarations against the language's own parser.
 
-    python3 tools/validate/check_structure.py go PATH...    needs the go command
+    python3 tools/validate/check_structure.py go   PATH...    needs the go command
+    python3 tools/validate/check_structure.py rust PATH...    needs cargo and the syn crate
 
 For every source file under the paths it asks the toolchain's parser for the declarations
 (functions with their receivers, parameters, results and lines, types with their fields and
@@ -11,6 +12,7 @@ first differences, and exits 1 if any differ. Nothing in the files is compiled o
 """
 
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -19,9 +21,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "src"))
 
-from stdx import lang_go  # noqa: E402
+from stdx import lang_go, lang_rust  # noqa: E402
 
-SUFFIXES = {"go": (".go",)}
+SUFFIXES = {"go": (".go",), "rust": (".rs",)}
 
 
 def source_files(paths, lang):
@@ -93,9 +95,115 @@ def go_rows(files):
         yield row["path"], go_facts_theirs(row), go_facts_ours(text)
 
 
+def rust_facts_theirs(records):
+    """Turn the tab-separated records syn gave for one file into {category: set of facts}."""
+    facts = {name: set() for name in RUST_CATEGORIES}
+    for record in records:
+        kind, fields = record[0], record[1:]
+        if kind == "fn":
+            name, line, end, vis, scope, params, doc, test, body = fields
+            key = (name, int(line))
+            facts["functions"].add((*key, int(end), scope, body == "true"))
+            facts["function visibility"].add((*key, vis))
+            facts["parameters"].add((*key, tuple(filter(None, params.split(",")))))
+            facts["documented functions"].update([key] * (doc == "true"))
+            facts["test functions"].update([key] * (test == "true"))
+        elif kind in ("struct", "enum", "union", "trait", "type"):
+            name, line, vis, doc = fields[:4]
+            facts["types"].add((kind, name, int(line), vis))
+            facts["documented types"].update([(name, int(line))] * (doc == "true"))
+            if kind == "struct":
+                facts["struct fields"].add((name, int(line), tuple(filter(None, fields[4].split(",")))))
+            if kind == "enum":
+                facts["enum variants"].add((name, int(line), tuple(filter(None, fields[4].split(",")))))
+            if kind in ("struct", "enum"):
+                facts["derive attributes"].add((name, int(line), int(fields[5])))
+        elif kind in ("const", "static") and fields[0] != "_":  # 'const _' declares no name
+            facts["constants and statics"].add((kind, fields[0], int(fields[1]), fields[2]))
+        elif kind == "mod":
+            facts["modules"].add((fields[0], int(fields[1]), fields[4] == "true", fields[5] == "true"))
+        elif kind == "impl":
+            facts["impl blocks"].add((fields[0], fields[2] if len(fields) > 2 else "", int(fields[1])))
+        elif kind == "use":
+            facts["use paths"].add((fields[0], int(fields[1])))
+        elif kind == "macro":
+            facts["macros"].add((fields[0], int(fields[1])))
+        elif kind == "crate_attr":
+            facts["crate attributes"].add(re.sub(r'"[^"]*"', '""', fields[0]))
+    return facts
+
+
+RUST_CATEGORIES = (
+    "functions", "function visibility", "parameters", "documented functions", "test functions", "types",
+    "documented types", "struct fields", "enum variants", "derive attributes", "constants and statics",
+    "modules", "impl blocks", "use paths", "macros", "crate attributes",
+)
+
+
+def rust_facts_ours(text):
+    """Turn stdx's reading of one Rust file into the same {category: set of facts}.
+
+    Functions written inside a macro call are left out: syn does not look inside macros.
+    """
+    found = lang_rust.scan(text)
+    functions = [f for f in found["functions"] if not f["in_macro"]]
+    types = found["types"]
+    return {
+        "functions": {(f["name"], f["line"], f["end"], f["scope"], f["body"] is not None) for f in functions},
+        "function visibility": {(f["name"], f["line"], f["vis"]) for f in functions},
+        "parameters": {(f["name"], f["line"], tuple(f["params"])) for f in functions},
+        "documented functions": {(f["name"], f["line"]) for f in functions if f["doc"]},
+        "test functions": {(f["name"], f["line"]) for f in functions if f["test"]},
+        "types": {(t["kind"], t["name"], t["line"], t["vis"]) for t in types},
+        "documented types": {(t["name"], t["line"]) for t in types if t["doc"]},
+        "struct fields": {
+            (t["name"], t["line"], tuple(n for n, _, _ in t["fields"])) for t in types if t["kind"] == "struct"
+        },
+        "enum variants": {(t["name"], t["line"], tuple(t["variants"])) for t in types if t["kind"] == "enum"},
+        "derive attributes": {
+            (t["name"], t["line"], t["derive_attributes"]) for t in types if t["kind"] in ("struct", "enum")
+        },
+        "constants and statics": {(v["kind"], v["name"], v["line"], v["vis"]) for v in found["values"]},
+        "modules": {(m["name"], m["line"], m["inline"], m["test"]) for m in found["mods"]},
+        "impl blocks": {(i["target"], i["trait"], i["line"]) for i in found["impls"]},
+        "use paths": set(found["uses"]),
+        "macros": set(found["macros"]),
+        "crate attributes": {attribute for attribute in found["crate_attrs"] if not attribute.startswith("doc")},
+    }
+
+
+def rust_rows(files):
+    """Yield (path, their facts, our facts) for each Rust file that syn accepts."""
+    crate = HERE / "rust"
+    built = subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=crate, capture_output=True, text=True)
+    if built.returncode:
+        raise SystemExit(
+            f"could not build the Rust helper in {crate}; it needs the syn and proc-macro2 crates, from "
+            f"crates.io or from a vendored source named in your cargo config:\n{built.stderr.strip()[-600:]}"
+        )
+    done = subprocess.run(
+        [str(crate / "target" / "release" / "stdxvalidate"), "decls"],
+        input="\n".join(map(str, files)),
+        capture_output=True,
+        text=True,
+    )
+    records, path = {}, None
+    for row in done.stdout.splitlines():
+        if row.startswith("FILE "):
+            path, state = row.split(" ")[1:3]
+            records[path] = [] if state == "ok" else None
+        elif records.get(path) is not None:
+            records[path].append(row.split("\t"))
+    for path, rows in records.items():
+        if rows is None:
+            print(f"   skipped (syn rejects it): {path}")
+            continue
+        yield path, rust_facts_theirs(rows), rust_facts_ours(Path(path).read_text(encoding="utf-8"))
+
+
 def main(argv):
     """Run the check for one language and return the exit code."""
-    checks = {"go": go_rows}
+    checks = {"go": go_rows, "rust": rust_rows}
     if len(argv) < 2 or argv[0] not in checks:
         raise SystemExit(__doc__)
     files = source_files(argv[1:], argv[0])

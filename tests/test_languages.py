@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import lang_go
+from stdx import lang_go, lang_rust
 from stdx.cli import main
 from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
@@ -746,6 +746,221 @@ class GoPackTest(Tmp):
         standard = (work / "out" / "CODING_STANDARD.md").read_text()
         for heading in ("#### GO-16", "#### GO-17", "#### GO-13", "#### GO-10"):
             self.assertIn(heading, standard)
+
+
+STORE_RS = """//! Keeps orders.
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+use std::collections::{HashMap, hash_map::Entry};
+use crate::model::{self, Order as Row, *};
+pub(crate) use super::errors;
+
+/// The largest batch.
+pub const MAX_BATCH: usize = 1 << 6;
+static mut COUNTER: u32 = 0;
+
+/// A store of orders.
+#[derive(Debug, Clone)]
+#[derive(PartialEq)]
+pub struct Store<'a, T: Clone = String> {
+    pub name: &'a str,
+    #[serde(skip)]
+    pub(crate) rows: HashMap<u64, Vec<T>>,
+    limits: [u8; 1 << 4],
+}
+
+struct Unit;
+pub struct Pair(pub u32, String);
+
+#[derive(Debug)]
+pub enum State {
+    Idle = 1 << 0,
+    /// Busy with a job.
+    Busy { job: u32, started: bool },
+    Failed(String, u32),
+}
+
+pub trait Load {
+    type Item;
+    /// Loads one.
+    fn load(&self, id: u64) -> Option<Self::Item>;
+    fn reload(&mut self) {
+        fn helper_inside() {}
+    }
+}
+
+impl<'a, T: Clone> Load for Store<'a, T> {
+    type Item = T;
+    fn load(&self, id: u64) -> Option<T> {
+        None
+    }
+}
+
+impl<'a, T: Clone> Store<'a, T> {
+    /// Makes a store.
+    #[must_use]
+    pub fn new(name: &'a str, (width, height): (u32, u32)) -> Self
+    where
+        T: Default,
+    {
+        let text = "fn not_a_function() { struct NotAType; }";
+        Self { name, rows: HashMap::new(), limits: [0; 16] }
+    }
+
+    pub(crate) async unsafe fn raw_get(&self, mut index: usize, _: bool) -> impl Iterator<Item = &T> + '_ {
+        unsafe { self.rows.get_unchecked(index) }.iter()
+    }
+}
+
+impl From<(u8, u8)> for Pair {
+    fn from(value: (u8, u8)) -> Self {
+        // SAFETY: both halves fit.
+        let wide = unsafe { widen(value) };
+        Pair(wide, String::new())
+    }
+}
+
+extern "C" {
+    fn widen(value: (u8, u8)) -> u32;
+}
+
+macro_rules! make_getter {
+    ($name:ident) => {
+        fn $name(&self) -> u32 { 0 }
+        impl Hidden for Template {}
+    };
+}
+
+forward_to_deserialize_any! { bool struct enum identifier ignored_any }
+
+cfg_if! {
+    if #[cfg(unix)] {
+        fn only_on_unix() {}
+    }
+}
+
+pub mod wire;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_an_order() {
+        fn nested_in_a_test() {}
+    }
+
+    fn make_store() -> Store<'static> {
+        Store::new("s", (1, 1))
+    }
+}
+
+#[tokio::test]
+async fn runs_async() {}
+"""
+
+
+class RustScanTest(unittest.TestCase):
+    def setUp(self):
+        self.found = lang_rust.scan(STORE_RS)
+        self.functions = {(f["name"], f["line"]): f for f in self.found["functions"]}
+        self.types = {t["name"]: t for t in self.found["types"]}
+
+    def function(self, name):
+        """Return the last function of that name in the fixture."""
+        return [f for f in self.found["functions"] if f["name"] == name][-1]
+
+    def test_functions_with_their_scope_visibility_and_lines(self):
+        seen = [(f["name"], f["scope"], f["vis"], f["line"], f["end"]) for f in self.found["functions"]]
+        self.assertEqual(
+            seen,
+            [
+                ("load", "trait Load", "private", 37, 37),
+                ("reload", "trait Load", "private", 38, 40),
+                ("helper_inside", "fn reload", "private", 39, 39),
+                ("load", "impl Store", "private", 45, 47),
+                ("new", "impl Store", "pub", 53, 59),
+                ("raw_get", "impl Store", "restricted", 61, 63),
+                ("from", "impl Pair", "private", 67, 71),
+                ("widen", "", "private", 75, 75),
+                ("only_on_unix", "", "private", 89, 89),
+                ("loads_an_order", "mod tests", "private", 100, 102),
+                ("nested_in_a_test", "fn loads_an_order", "private", 101, 101),
+                ("make_store", "mod tests", "private", 104, 106),
+                ("runs_async", "", "private", 110, 110),
+            ],
+        )
+        self.assertIsNone(self.function("widen")["body"])
+        self.assertIsNone(self.functions[("load", 37)]["body"])
+        self.assertEqual(self.function("raw_get")["qualifiers"], {"async", "unsafe"})
+        # a function written inside a macro call is read; a macro's template and a list of words are not
+        self.assertEqual([f["name"] for f in self.found["functions"] if f["in_macro"]], ["only_on_unix"])
+
+    def test_parameters_are_the_names_a_function_binds(self):
+        self.assertEqual(self.function("new")["params"], ["name", "_"])
+        self.assertEqual(self.function("raw_get")["params"], ["self", "index", "_"])
+        self.assertEqual(self.function("from")["params"], ["value"])
+        self.assertEqual(self.function("new")["returns"], "Self")
+        self.assertEqual(self.function("make_store")["returns"], "Store<'static>")
+
+    def test_documentation_and_tests_are_recognised(self):
+        documented = [(f["name"], f["line"]) for f in self.found["functions"] if f["doc"]]
+        self.assertEqual(documented, [("load", 37), ("new", 53)])  # an attribute between does not hide the comment
+        tests = [f["name"] for f in self.found["functions"] if f["test"]]
+        self.assertEqual(tests, ["loads_an_order", "nested_in_a_test", "make_store", "runs_async"])
+        self.assertEqual(self.found["test_spans"], [(95, 107), (99, 102), (109, 110)])
+
+    def test_types_with_fields_variants_and_derives(self):
+        kinds = {name: (t["kind"], t["vis"], t["doc"]) for name, t in self.types.items()}
+        self.assertEqual(
+            kinds,
+            {
+                "Store": ("struct", "pub", True),
+                "Unit": ("struct", "private", False),
+                "Pair": ("struct", "pub", False),
+                "State": ("enum", "pub", False),
+                "Load": ("trait", "pub", False),
+            },
+        )
+        self.assertEqual(
+            self.types["Store"]["fields"],
+            [("name", "&'astr", 17), ("rows", "HashMap<u64,Vec<T>>", 19), ("limits", "[u8;1<<4]", 20)],
+        )
+        self.assertEqual(self.types["Store"]["derives"], ["Debug", "Clone", "PartialEq"])
+        self.assertEqual(self.types["State"]["variants"], ["Idle", "Busy", "Failed"])
+
+    def test_constants_modules_impls_and_uses(self):
+        self.assertEqual(
+            [(v["kind"], v["name"], v["vis"], v["doc"]) for v in self.found["values"]],
+            [("const", "MAX_BATCH", "pub", True), ("static", "COUNTER", "private", False)],
+        )
+        self.assertEqual(
+            [(m["name"], m["inline"], m["test"]) for m in self.found["mods"]],
+            [("wire", False, False), ("tests", True, True)],
+        )
+        self.assertEqual(
+            [(i["target"], i["trait"]) for i in self.found["impls"]],
+            [("Store", "Load"), ("Store", ""), ("Pair", "From")],
+        )
+        self.assertEqual(
+            [path for path, _ in self.found["uses"]],
+            [
+                "std::collections::HashMap",
+                "std::collections::hash_map::Entry",
+                "crate::model",
+                "crate::model::Order",
+                "crate::model::*",
+                "super::errors",
+                "super::*",
+            ],
+        )
+        self.assertEqual(self.found["macros"], [("make_getter", 78)])
+
+    def test_crate_attributes_and_unsafe_blocks(self):
+        self.assertEqual(self.found["crate_attrs"], ["forbid(unsafe_code)", "warn(missing_docs)"])
+        # an unsafe function is not an unsafe block; the second block says why above it
+        self.assertEqual(self.found["unsafe_blocks"], [(62, False), (69, True)])
 
 
 class CommentsTest(unittest.TestCase):

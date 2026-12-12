@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added `stdx.lang_rust`, which reads a Rust file's items: functions with their visibility, parameters,
+  return type, the `impl`, `trait` or `mod` they sit in and their line span; structs, enums, unions and
+  traits with fields, variants and derives; constants, statics, modules, impl blocks with their trait, every
+  path a `use` brings in, macros, crate attributes, `#[test]` functions and `#[cfg(test)]` modules, and
+  `unsafe` blocks with whether a `SAFETY:` comment stands above them. `tools/validate/check_structure.py rust`
+  compares it with the `syn` parser; on 418 files of 13 crates every fact agrees, 9,530 functions among them.
+- The Rust lexer reads a raw lifetime (`'r#async`) as a lifetime, not as the start of a character literal.
 - Added a Go question pack, GO-01 to GO-17, answered by script over every Go file: how initialisms are written
   (`userID` or `userId`), receiver names, whether errors are wrapped with `%w`, formatted or returned as they
   are, `errors.Is` against direct comparison, panics outside tests, where a `context.Context` goes, named

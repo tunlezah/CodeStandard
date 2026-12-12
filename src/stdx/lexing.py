@@ -49,7 +49,7 @@ RUST_TOKEN = re.compile(
     | (?P<string>(?<![A-Za-z0-9_])(?:br|cr|r)(?P<hashes>\#*)".*?"(?P=hashes)
                | (?<![A-Za-z0-9_])[bc]?"(?:\\.|[^"\\])*")
     | (?P<char>(?<![A-Za-z0-9_])b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]{1,8}\}|[^\n])|[^'\\\n])')
-    | (?P<keep>'[A-Za-z_][A-Za-z0-9_]*)
+    | (?P<keep>'(?:r\#)?[A-Za-z_][A-Za-z0-9_]*)
     """,
     re.S | re.X,
 )

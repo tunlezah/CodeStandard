@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
-# The only place in this repository that names a third-party package. It is a maintainer's check,
+# The only place in this repository that names third-party packages. It is a maintainer's check,
 # not part of stdx: stdx itself needs nothing but Python.
 [dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }
+syn = { version = "3", features = ["full", "visit"] }
