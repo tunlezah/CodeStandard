@@ -91,7 +91,7 @@ def import_graph(lang, root, file_imports):
     """Resolve the imports between a repo's own files or packages in one language.
 
     file_imports maps each file to what it imports, as the reader reported it. Returns
-    (edges, cycles, unit), unit naming what a node is ('files' or 'packages'), or None for a
+    (edges, cycles, unit), unit naming what a node is ('files', 'modules' or 'packages'), or None for a
     language whose imports stdx cannot resolve.
     """
     if lang == "python":

@@ -205,7 +205,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 21. Import graph for languages other than Python
 
-- **Status:** Partly done: Go packages, resolved through `go.mod`, and Rust module files. Open: C and C++ includes, Java, JavaScript and TypeScript.
+- **Status:** Partly done: Go packages, resolved through `go.mod`; Rust module files; C modules, a `.c` file with its headers, from `#include`. Open: C++ includes, Java, JavaScript and TypeScript.
 - **Priority:** 4
 - **Why.** Cycle detection and fan-in exist only for Python.
 - **Files.** src/stdx/measure.py

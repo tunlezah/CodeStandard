@@ -108,6 +108,7 @@ and avoid-pattern hits in them are counted separately.
 | DOC-07 TODO markers, DOC-09 banner comments | Rust | `lang_common.py`, from the comments the lexer finds |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Import graph between module files | Rust | `use` paths and paths spelled out in the code (`crate::`, `super::`, `self::`), followed to the longest module that has a file; the library crates of a workspace are named from their `Cargo.toml`. A `#[path]` attribute is not followed. |
+| Include graph between modules | C | `lang_c.py`: an `#include` followed to a C file of the repo as the reader resolves it. A module is a `.c` file with the `.h` file of the same name (in its directory, or anywhere when the name is unique) and the private headers beside it (`store_internal.h`); any other file is a module alone. |
 | Large files cut at declarations, header repeated | Python, Go, Rust, C | `ast`; `lang_go.py`; `lang_rust.py`, which also cuts an `impl`, trait or module too large for one chunk at the items inside it; `lang_c.py`, whose header runs to the last `#include` above the first function and whose chunks start with the comment and an opening `#if` above a declaration. Other languages are cut by line count. |
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.

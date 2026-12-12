@@ -2,11 +2,16 @@
 
 import re
 
-from .lang_cfamily import include_edges, macros_in_reach, scan, shared_view
+from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve_include, scan, shared_view
 from .lang_common import chunk_at, coverage, tally
+from .lang_python import _cycles
 from .lexing import code_lines, comments
 from .util import name_case, regular_files, safe_read_text
 
+# what a node of the include graph is: a .c file with its header, or a file alone
+GRAPH_UNIT = "modules"
+# the endings that mark a header as the private part of the module of the same name: store_internal.h
+PRIVATE_HEADERS = ("_internal", "_private", "_priv", "_impl", "_int", "_inl", "-inl")
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"}
 # questions C itself settles: they are not asked, and no practice is reported for them
@@ -219,3 +224,50 @@ def chunk(text, max_tokens):
     header_end = min(max((i["line"] for i in found["includes"] if i["line"] < first_body), default=0), 60)
     starts = [declaration_top(lines, code, line) for line in found["starts"]]
     return header_end, chunk_at(lines, header_end, starts, max_tokens)
+
+
+def module_names(paths):
+    """Return {file: module name} for a repo's C files.
+
+    A .c file and the .h file of the same name are one module, named src/store.[ch] after the .c
+    file: when the two stand in one directory, or when the repo has no other .c or .h file of that
+    name, as with src/store.c and include/store.h. A header beside the .c file whose name adds a
+    private ending, src/store_internal.h, belongs to the module too. Every other file is a module of
+    its own, named by its path.
+    """
+    names, stems = {path: path for path in paths}, {}
+    for path in paths:
+        base, _, ending = path.rpartition(".")
+        if ending in ("c", "h"):
+            stems.setdefault(base.rpartition("/")[2], {}).setdefault(ending, []).append(path)
+    for kinds in stems.values():
+        sources, headers = kinds.get("c", []), kinds.get("h", [])
+        pairs = [(source, source[:-1] + "h") for source in sources if source[:-1] + "h" in headers]
+        if not pairs and len(sources) == len(headers) == 1:
+            pairs = [(sources[0], headers[0])]
+        for source, header in pairs:
+            names[source] = names[header] = source[:-1] + "[ch]"
+    for path in paths:
+        base = path[:-2] if path.endswith(".h") and names[path] == path else ""
+        owner = next((base[: -len(end)] + ".c" for end in PRIVATE_HEADERS if base.endswith(end)), None)
+        if owner in names:
+            names[path] = owner[:-1] + "[ch]"
+    return names
+
+
+def repo_graph(root, file_imports):
+    """Return (edges, cycles) between the modules of a repo's C files; see languages.import_graph.
+
+    file_imports maps each C file to its includes as measure() reports them. An include is followed
+    to a C file of the repo as resolve_include() finds it; a system header, a C++ header or a file
+    outside the repo gives no edge. A module that includes another module's header depends on it,
+    and a cycle is a group of modules that each depend on the others.
+    """
+    index, names = include_index(file_imports), module_names(sorted(file_imports))
+    edges = {name: set() for name in names.values()}
+    for path, includes in file_imports.items():
+        for written in includes:
+            target = resolve_include(path, written[1:-1], written.startswith('"'), index)
+            if target in names and names[target] != names[path]:
+                edges[names[path]].add(names[target])
+    return edges, _cycles(edges)

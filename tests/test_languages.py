@@ -2348,6 +2348,57 @@ class CChunkTest(Tmp):
         self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
 
 
+class CGraphTest(Tmp):
+    FILES = {
+        "src/orders.c": (
+            '#include <stdio.h>\n#include "orders.h"\n#include "stock.h"\nint orders_count(void) { return 0; }\n'
+        ),
+        "src/orders.h": '#include "util/types.h"\nint orders_count(void);\n',
+        "src/stock.c": '#include "stock.h"\n#include "../src/orders.h"\nint stock_left(void) { return 0; }\n',
+        "src/stock_internal.h": '#include "stock.h"\n',
+        "src/stock_check.c": '#include "stock_internal.h"\nint stock_check(void) { return 0; }\n',
+        "src/util/types_impl.h": '#include "types.h"\n',
+        "include/stock.h": "int stock_left(void);\n",
+        "src/util/types.h": "typedef int order_id;\n",
+        "src/main.c": '#include "orders.h"\n#include <zlib.h>\nint main(void) { return orders_count(); }\n',
+        "a/codec.h": "int codec(void);\n",
+        "b/codec.h": "int codec(void);\n",
+        "b/codec.c": '#include "codec.h"\nint codec(void) { return 0; }\n',
+    }
+
+    def imports(self):
+        return {path: lang_c.measure(text, path)["imports"] for path, text in self.FILES.items()}
+
+    def test_a_source_file_and_its_header_are_one_module(self):
+        names = lang_c.module_names(sorted(self.FILES))
+        self.assertEqual(names["src/orders.c"], "src/orders.[ch]")
+        self.assertEqual(names["src/orders.h"], "src/orders.[ch]")
+        self.assertEqual(names["include/stock.h"], "src/stock.[ch]")  # the only stock.h and the only stock.c
+        self.assertEqual(names["b/codec.h"], "b/codec.[ch]")  # beside its source, although a/codec.h exists
+        self.assertEqual(names["a/codec.h"], "a/codec.h")
+        self.assertEqual(names["src/main.c"], "src/main.c")
+        self.assertEqual(names["src/stock_internal.h"], "src/stock.[ch]")  # the private part of stock
+        self.assertEqual(names["src/util/types_impl.h"], "src/util/types_impl.h")  # no types.c to belong to
+
+    def test_two_modules_that_include_each_others_headers_are_a_cycle(self):
+        edges, cycles = lang_c.repo_graph(self.tmp, self.imports())
+        self.assertEqual(edges["src/orders.[ch]"], {"src/stock.[ch]", "src/util/types.h"})
+        self.assertEqual(edges["src/stock.[ch]"], {"src/orders.[ch]"})  # stock_internal.h includes stock.h
+        self.assertEqual(edges["src/stock_check.c"], {"src/stock.[ch]"})
+        self.assertEqual(edges["src/main.c"], {"src/orders.[ch]"})  # <stdio.h> and <zlib.h> are not the repo's
+        self.assertEqual(edges["b/codec.[ch]"], set())  # its own header is no edge
+        self.assertEqual(cycles, [["src/orders.[ch]", "src/stock.[ch]"]])
+
+    def test_the_outline_tells_the_architecture_lens_about_the_graph(self):
+        config = self.write_repo(self.FILES)
+        for stage in ("inventory", "measure"):
+            self.assertEqual(main(["--config", config, stage]), 0)
+        outline = (self.tmp / "stdx-work" / "plan" / "outline" / "a.txt").read_text()
+        self.assertIn("C IMPORT GRAPH: 8 modules, 6 internal imports, 1 import cycles", outline)
+        self.assertIn("cycle: src/orders.[ch] <-> src/stock.[ch]", outline)
+        self.assertIn("most imported: src/orders.[ch] (by 2 modules)", outline)
+
+
 class CMeasureTest(Tmp):
     def options(self, text, path, context=None):
         found = {}

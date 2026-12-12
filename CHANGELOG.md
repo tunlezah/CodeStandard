@@ -15,6 +15,12 @@
   variable, type, field, constant, typedef, macro and include is read the same (13,239 functions, 17,332
   local variables); 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ, each behind
   a macro that has two meanings. No file of the 1,116 is left unread. (Part of backlog items 3 and 4.)
+- The outline shows the architecture lens an include graph for C, as it does an import graph for Python, Go
+  and Rust. A node is a module: a `.c` file with the `.h` file of the same name, beside it or, when the name
+  is unique, anywhere, and with the private headers beside it such as `store_internal.h`. An `#include` is
+  followed to a C file of the repo the way the reader resolves it, and a cycle is a group of modules that each
+  include the others' headers. On the six C repos it finds 2 cycles in brotli, 1 in hiredis and 1 in psutil,
+  and none in lz4, uwsgi or python-zstandard. (Part of backlog item 21.)
 - A large C file is cut at its declarations, as Go and Rust files are. A chunk starts with the comment above
   a declaration, the macro call that leads it and an `#if` that opens directly above it, and the file's
   includes are shown again above every later chunk. On the six C repos the 21 later chunks that began inside a
