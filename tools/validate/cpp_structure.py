@@ -165,13 +165,19 @@ def their_facts(lib, unit, path, text):
         return lexically_in_class(cursor) and kind_of(lib.clang_getCursorSemanticParent(cursor)) in CLASS_KINDS
 
     def argument_name(cursor):
-        """(name, line) of a variable that the file writes in the arguments of a macro call, as in
-        'TRACE(int count = 0)', where clang places it at the call; None for any other."""
+        """(name, line) of a variable whose whole declaration the file writes in the arguments of a macro
+        call, as in 'TRACE(int count = 0)', where clang places it at the call; None for any other, such as
+        the 'int32_t w' that 'HASH_FOR_EACH(w, set)' declares in its own body under the name it is given."""
         handle, line, column = libclang.written_at(lib, lib.clang_getCursorLocation(cursor))
         spelled = spelling(cursor)
         held = lines[line - 1].decode("utf-8", errors="replace")[column - 1 :] if handle == main and line else ""
         word = IDENTIFIER.match(held)
-        return (spelled, line) if spelled and word and word.group() == spelled else None
+        if not (spelled and word and word.group() == spelled):
+            return None
+        start = lib.clang_getRangeStart(lib.clang_getCursorExtent(cursor))
+        # where a declaration begins: in an argument, where the argument is written; in the macro's body,
+        # where the macro is called, which is also where clang places it
+        return None if libclang.written_at(lib, start)[1:] == libclang.place(lib, start) else (spelled, line)
 
     def add_locals(cursor):
         for child in libclang.children(lib, cursor):
