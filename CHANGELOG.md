@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A model answer whose anchor is only a keyword of Go, Rust or C++, such as `defer`, `range`, `mut`,
+  `match`, `unsafe`, `constexpr`, `typename` or `noexcept`, is now refused as one that is only a Python or
+  C keyword already was: the word is on too many lines to show which one the answer means. The parser takes
+  its keywords from the C, C++, Go and Rust readers, so the two lists cannot drift apart.
 - `stdx conform` no longer holds code the team did not write to its rules. The Python checks, like the
   measured ones, read only the files inventory would put in scope, so a virtual environment, vendored code,
   a path `exclude_globs` names and a generated file give no findings.
