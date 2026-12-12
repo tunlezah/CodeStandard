@@ -21,6 +21,7 @@ prints the number of files that agree and the first differences, and exits 1 if 
 python3 tools/validate/check_structure.py go   /path/to/repo   # needs the go command
 python3 tools/validate/check_structure.py rust /path/to/repo   # needs cargo and the syn crate
 python3 tools/validate/check_structure.py c    /path/to/repo   # needs libclang, the library clang ships
+python3 tools/validate/check_structure.py cpp  /path/to/repo   # needs libclang
 ```
 
 `check_structure.py` compares declarations with the language's own parser. For Go: every function with
@@ -31,13 +32,15 @@ every struct, enum, union and trait with its fields, variants and derives; const
 impl blocks with their trait, every path a `use` brings in, macros and crate attributes. For C: every
 function with its first and last line, its parameters, whether it is static, and its local variables;
 every struct, union and enum with its fields and constants; typedefs, file-level variables with their
-storage, macros and includes.
+storage, macros and includes. For C++, the same and what C++ adds: each function's class, its kind
+(function, method, constructor, destructor, conversion), its access and whether it is `const` or
+`virtual`; each class's fields and static members; aliases written with `using`; and namespaces.
 
-The C check differs from the other two in one way. clang reads a file as one build does, with the macros
-expanded and one branch of each `#if` taken, and `stdx` reads it as it was written. So a name is compared
-as the file spells it, what stands in a branch the other side did not read is left out, and a declaration
-that a macro call writes whole is in neither list. A file that clang cannot read without an error, because
-a header of the build is missing, is counted and not compared. Flags after `--` go to clang:
+The C and C++ checks differ from the other two in one way. clang reads a file as one build does, with the
+macros expanded and one branch of each `#if` taken, and `stdx` reads it as it was written. So a name is
+compared as the file spells it, what stands in a branch the other side did not read is left out, and a
+declaration that a macro call writes whole is in neither list. A file that clang cannot read without an
+error, because a header of the build is missing, is counted and not compared. Flags after `--` go to clang:
 
 ```sh
 python3 tools/validate/check_structure.py c /path/to/repo -- -I/usr/include/python3.12 -DHAVE_CONFIG_H

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- The reader in `lang_cfamily.py` now reads C++ as well as C. A `<` after a name opens a template's arguments
+  when its `>` comes before anything they cannot hold, so `std::map<int, std::vector<int>>` pairs and
+  `a < b && c > d` compares. A class, struct or union is read member by member: data members with their access,
+  static members apart, and methods with their kind (constructor, destructor, operator, conversion), `virtual`,
+  `override`, `final`, `const`, `explicit`, `friend` and `= default`, `= delete` or `= 0`. A method defined
+  outside its class takes the class from its qualifier, `Store<T>::Shelf::load`, and a word in a qualifier is a
+  namespace when the file or a file it includes opens or uses one of that name. Named, nested, inline and
+  unnamed namespaces are read, and `using` aliases and `using namespace`. A macro after a declarator annotates
+  it (`int count_ ABSL_GUARDED_BY(mu_);`), a macro alone on its line stands alone, a macro call at the top of a
+  file that nothing types (`CHECK(1);`, `BENCHMARK(BM_Load)->Arg(8);`) declares nothing, and
+  `Store store(4, "a");` makes a variable rather than declaring a function. Locals are read in conditions,
+  after labels and in the bodies of lambdas. `tools/validate/check_structure.py cpp` compares the reading with
+  libclang: functions with their class, kind, access, `static`, `const`, `virtual`, first line and parameters,
+  local variables, types with their fields and static members, enumerators, typedefs and aliases, variables,
+  namespaces, macros and includes. In C, `const struct KV kv;` inside a struct now declares the field `kv`.
+  (Part of backlog items 3 and 4.)
 - Added a reader for C, `lang_cfamily.py`, that finds a file's declarations from its tokens with no
   preprocessor: functions with their parameters, lines, storage and local variables, old-style definitions
   included; structs, unions and enums with their fields and constants; typedefs, file-level variables,
