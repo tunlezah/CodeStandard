@@ -21,13 +21,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent.parent / "src"))
 
-from stdx.lexing import KINDS, RUST_TOKEN, line_of, line_starts, nested_end, tokens  # noqa: E402
+from stdx.lexing import KINDS, RUST_TOKEN, line_of, nested_end, tokens  # noqa: E402
 
 SUFFIXES = {
     "go": (".go",),
     "c": (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh"),
     "rust": (".rs",),
 }
+# what ends a line for the toolchains: no other character, though str.splitlines() knows more
+NEWLINE = re.compile(r"\r\n|\r|\n")
 # clang prints one token per row; a token that touches a backslash-newline also carries
 # [UnClean='...'], its text as written, which spans lines
 CLANG_ROW = re.compile(
@@ -44,9 +46,16 @@ def source_files(paths, lang):
     return found
 
 
+def newline_starts(text):
+    """Return the offset at which each line of text begins, a line ending only at a newline, a carriage
+    return or both, as the toolchains count lines. Read one character per byte, a UTF-8 character can hold
+    a byte that str.splitlines() would also end a line at: the 0x85 in '\xe5\x85\xb7'."""
+    return [0] + [match.end() for match in NEWLINE.finditer(text)]
+
+
 def positions(text, spans):
     """Turn (kind, start, end) offsets into (kind, line, column, text), lines and columns 1-based."""
-    starts = line_starts(text)
+    starts = newline_starts(text)
     out = set()
     for kind, start, end in spans:
         line = line_of(starts, start)
@@ -100,7 +109,7 @@ def c_differences(files):
 
 def rust_ours(text):
     """Return our Rust literals, documentation comments and lifetimes as {(class, line, col, end line, end col)}."""
-    starts = line_starts(text)
+    starts = newline_starts(text)
 
     def at(offset):
         line = line_of(starts, offset)

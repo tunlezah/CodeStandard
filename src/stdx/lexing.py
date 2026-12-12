@@ -13,18 +13,21 @@ from bisect import bisect_right
 LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85  "
 
 # C and C++. A line comment runs on over a backslash-newline. A raw string R"tag( ... )tag" ends
-# only at its own tag. A number is matched so that the digit separator in 1'000'000 does not open
-# a character literal.
-C_TOKEN = re.compile(
-    r"""
+# only at its own tag, which may hold a quote: R"""( ... )""". A number is matched so that the digit
+# separator in 1'000'000 does not open a character literal.
+C_PATTERN = r"""
       (?P<doc>/\*[*!](?![*/]).*?(?:\*/|\Z) | //[/!](?!/)(?:\\\r?\n|[^\n])*)
     | (?P<comment>/\*.*?(?:\*/|\Z) | //(?:\\\r?\n|[^\n])*)
-    | (?P<string>(?:u8|[uUL])?R"(?P<tag>[^()\\\s"]{0,16})\(.*?\)(?P=tag)"
-               | (?:u8|[uUL])?"(?:\\.|[^"\\\n])*")
-    | (?P<char>(?:u8|[uUL])?'(?:\\.|[^'\\\n])+')
+    | (?P<string>(?:u8|[uUL])?R"(?P<tag>[^()\\\s]{0,16})\(.*?\)(?P=tag)"STRING_SUFFIX
+               | (?:u8|[uUL])?"(?:\\.|[^"\\\n])*"STRING_SUFFIX)
+    | (?P<char>(?:u8|[uUL])?'(?:\\.|[^'\\\n])+'CHAR_SUFFIX)
     | (?P<keep>\b[0-9](?:'?[0-9a-zA-Z_.])*)
-    """,
-    re.S | re.X,
+    """
+C_TOKEN = re.compile(C_PATTERN.replace("STRING_SUFFIX", "").replace("CHAR_SUFFIX", ""), re.S | re.X)
+# C++ lets a literal end in the name of a literal operator, "x"_a or 'c'_ch, or in a standard one, "text"s or
+# "text"sv, as clang reads them; any other word just after the quote is a token of its own: "%"PRIu64
+CPP_TOKEN = re.compile(
+    C_PATTERN.replace("STRING_SUFFIX", r"(?:_\w*|sv?(?!\w))?").replace("CHAR_SUFFIX", r"(?:_\w*)?"), re.S | re.X
 )
 
 # Go. A raw string between back quotes may span lines and has no escapes.
@@ -55,7 +58,7 @@ RUST_TOKEN = re.compile(
 )
 NESTING = re.compile(r"/\*|\*/")
 
-TOKENS = {"c": C_TOKEN, "cpp": C_TOKEN, "go": GO_TOKEN, "rust": RUST_TOKEN}
+TOKENS = {"c": C_TOKEN, "cpp": CPP_TOKEN, "go": GO_TOKEN, "rust": RUST_TOKEN}
 KINDS = {"doc": "doc", "docblock": "doc", "comment": "comment", "block": "comment", "string": "string", "char": "char"}
 
 

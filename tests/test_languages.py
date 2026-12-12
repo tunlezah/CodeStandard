@@ -130,6 +130,17 @@ class CLexerTest(unittest.TestCase):
         self.assertEqual(kinds(text, "cpp"), [("string", 'R"sql(select ")" from t)sql"')])
         self.assertTrue(mask(text, "cpp").rstrip().endswith("int y;"))
 
+    def test_a_raw_string_tag_may_hold_quotes(self):
+        text = 'const char *doc = R"""(\n    i : in the range [0, `.count`).\n)""";\nint y;'
+        self.assertEqual(kinds(text, "cpp"), [("string", 'R"""(\n    i : in the range [0, `.count`).\n)"""')])
+        self.assertTrue(mask(text, "cpp").rstrip().endswith("int y;"))
+
+    def test_a_cpp_literal_keeps_its_suffix_and_a_c_literal_has_none(self):
+        text = 'auto a = "x"_a; auto b = "t"sv; auto c = \'c\'_ch; printf("%"PRIu64"\\n", v);'
+        self.assertEqual([literal for _, literal in kinds(text, "cpp")], ['"x"_a', '"t"sv', "'c'_ch", '"%"', '"\\n"'])
+        self.assertEqual([literal for _, literal in kinds(text, "c")], ['"x"', '"t"', "'c'", '"%"', '"\\n"'])
+        self.assertEqual(kinds('auto d = R"(raw)"_r;', "cpp"), [("string", 'R"(raw)"_r')])
+
     def test_a_digit_separator_does_not_open_a_character_literal(self):
         text = "int n = 1'000'000; char c = 'x';"
         self.assertEqual(kinds(text, "cpp"), [("char", "'x'")])
