@@ -778,13 +778,16 @@ def scan(text, lang="c", shared=None):
     """Read one C or C++ file. shared holds the macros of the files it includes, as macros_in_reach()
     gives them: a function declared with one that means static is static. Returns a dict:
 
-      functions    [{name, line, lead, name_line, end, body, static, inline, params, returns, macro, kr,
-                   doc, locals}]
+      functions    [{name, line, lead, name_line, end, body, static, inline, params, param_lines, returns,
+                   macro, kr, doc, locals, placed}]
                    line is where the declaration begins, lead the first of the macro calls that stand
                    directly above it (line itself when there are none), name_line where its name
                    stands; body is (start, end) offsets, None for a prototype; params are
-                   [(name, type)]; macro is True when a macro call stands where the name should, as
-                   in TEST(a, b) { }; locals are [(name, line)] for the variables declared in the body
+                   [(name, type)], and param_lines the line of each name; macro is True when a
+                   macro call stands where the name should, as in TEST(a, b) { }; locals are
+                   [(name, line)] for the variables declared in the body;
+                   placed is [(name, line, where)] for them, where being 'top' of its block,
+                   'after_statement' or 'for' (in a for header)
       types        [{kind, name, line, end, fields, enumerators, aliases}]; kind is struct, union or
                    enum; name is the tag, '' without one; fields are [(name, type, line)];
                    enumerators [(name, line)]; aliases the typedef names given with the body
@@ -796,6 +799,8 @@ def scan(text, lang="c", shared=None):
       guard        how a header keeps from being read twice: 'pragma_once', 'ifndef' or ''
       docs         {line: first line of the comment that ends just above it}
       toks         the code tokens that were read, without directives and #if branches left out
+      code         the text with comments and literals blanked
+      macro_bodies {macro: [the words of each of its definitions]}, as shared_view() gives them
       left_out     [(first line, last line)] of the #if branches that were not read
       starts       the first line of every declaration at the top level
       balanced     False when a bracket has no partner: the file cannot be read without its build
@@ -817,6 +822,8 @@ def scan(text, lang="c", shared=None):
         toks=toks,
         left_out=[(line_of(starts, start), line_of(starts, max(start, stop - 1))) for start, stop in dead],
         balanced=sound,
+        code=code,
+        macro_bodies=bodies,
     )
 
     def line(tok):
@@ -826,25 +833,38 @@ def scan(text, lang="c", shared=None):
         return is_name(token, words)
 
     def read_locals(lo, hi, known):
-        """Return [(name, line)] for the variables declared between two token indexes of a body.
+        """Return ([(name, line)], [(name, line, where)]) for the variables declared between two token
+        indexes of a body. where is 'for' for one declared in a for header, 'after_statement' for one
+        declared after a statement of its own block, and 'top' for the rest.
 
         known holds the names of the parameters: 'total * count;' multiplies when total is one.
-        A macro that begins a statement may be one by itself: a declaration may follow it.
+        A macro that begins a statement may be one by itself: a declaration may follow it, and it
+        does not count as a statement.
         """
-        names, index, opens, known = [], lo, True, set(known)
+        names, placed, index, opens, known = [], [], lo, True, set(known)
+        stated = [False]  # for each open block: has a statement begun in it
         while index < hi:
             token = toks[index][0]
-            if opens and token not in known:
-                stop, declared_here = local_declaration(index, hi)
-                names += declared_here
-                known.update(name for name, _ in declared_here)
+            if opens:
+                stop, declared_here = local_declaration(index, hi) if token not in known else (index, [])
                 if stop > index:
+                    in_for = toks[index - 1][0] == "(" and toks[index - 2][0] == "for"
+                    where = "for" if in_for else "after_statement" if stated[-1] else "top"
+                    names += declared_here
+                    placed += [(name, number, where) for name, number in declared_here]
+                    known.update(name for name, _ in declared_here)
                     index, opens = stop, False
                     continue
+                if token not in ("{", "}", ";") and not is_macro_name(token):
+                    stated[-1] = True
+            if token == "{":
+                stated.append(False)
+            elif token == "}" and len(stated) > 1:
+                stated.pop()
             opens = opens and is_macro_name(token)
             opens = opens or token in ("{", "}", ";") or (token == "(" and toks[index - 1][0] == "for")
             index += 1
-        return names
+        return names, placed
 
     def qualifies(index):
         """Return the index after a macro that stands where a qualifier does, None when there is none.
@@ -936,6 +956,7 @@ def scan(text, lang="c", shared=None):
             return
         before = [tok[0] for tok in part[:cut]]
         params = [(tok[0], "", tok) for tok in listed if named(tok[0])] if old_style else read_params(listed, words)
+        local_names, placed = ([], []) if brace is None else read_locals(brace + 1, close, [p[0] for p in params])
         found["functions"].append(
             {
                 "name": name[0],
@@ -947,11 +968,13 @@ def scan(text, lang="c", shared=None):
                 "static": bool(static_words & set(before)),
                 "inline": bool(inline_words & set(before)),
                 "params": [(param, kind) for param, kind, _ in params],
+                "param_lines": [line(tok) for _, _, tok in params],
                 "returns": type_text([tok for tok in part[:cut] if tok[0] not in STORAGE]),
                 "macro": not [word for word in before if word not in STORAGE] and is_macro_name(name[0]),
                 "kr": old_style,
                 "doc": lead in docs or line(first) in docs,
-                "locals": read_locals(brace + 1, close, [p[0] for p in params]) if brace is not None else [],
+                "locals": local_names,
+                "placed": placed,
             }
         )
 

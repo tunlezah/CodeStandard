@@ -15,6 +15,22 @@
   variable, type, field, constant, typedef, macro and include is read the same (13,239 functions, 17,332
   local variables); 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ, each behind
   a macro that has two meanings. No file of the 1,116 is left unread. (Part of backlog items 3 and 4.)
+- Added a C question pack, C-01 to C-24, answered by script over every C file: the header guard, `goto` and
+  where it jumps, unbounded string functions, whether the result of `malloc`, `calloc`, `realloc` or `strdup`
+  is checked before it is used, whether `realloc` writes over the pointer it was given, how array allocation
+  sizes are computed, which types carry sized integers and which carry sizes and counts, `static` for
+  functions only their own file uses, typedef names for structs, macros or `static inline`, `//` or `/* */`,
+  `atoi` or `strtol`, formats that are not literals, `default` labels, braces, where the function brace and
+  the pointer star stand, `sizeof` of the object or the type, casting `malloc`, where locals are declared,
+  the test framework, `alloca` and variable-length arrays, and what a failing function returns. The reader
+  now records for each local variable whether it was declared at the top of its block, after statements or in
+  a `for` header.
+- For C, scripts also answer eleven questions from the core bank: NAM-07, DOC-02, DOC-07, DOC-09, SEC-06,
+  ERR-08, TYP-02, TYP-06, TYP-08, TYP-10 and DEP-04. DOC-02, TYP-06, TYP-08 and DEP-04 are now
+  `source=script` in the bank; other languages are still asked them. On the six C repos the plan asks the model
+  1,656 C questions instead of 2,162. It makes 670 calls instead of 664: documentation is asked about every
+  pack question, and the C pack adds six calls for it. Every answer on the 523 `.c` and `.h` files of the six
+  repos cites a line that holds its anchor. (Backlog item 7.)
 - The outline shows the architecture lens an include graph for C, as it does an import graph for Python, Go
   and Rust. A node is a module: a `.c` file with the `.h` file of the same name, beside it or, when the name
   is unique, anywhere, and with the private headers beside it such as `store_internal.h`. An `#include` is

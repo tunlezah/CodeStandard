@@ -106,6 +106,8 @@ and avoid-pattern hits in them are counted separately.
 | RS-01 to RS-25: `unwrap` and `expect`, panicking macros, the error type of fallible functions, how error types are implemented, logging crate, unsafe code and foreign functions, the `unsafe_code`, `missing_docs` and clippy lints, Safety, Errors and example sections in documentation, `mod.rs` or a named file, `Self` or the type's name, `Debug` on public types, numeric conversions, making a `String`, async runtime, grouped `use` declarations, `Cargo.lock`, edition, minimum Rust version, test names, tests that return a `Result`, test libraries | Rust | `pack_rust.py`, from the items and tokens `lang_rust.py` reads, the blanked code, the crate's root file and `Cargo.toml`. Code inside `#[cfg(test)]` and under `tests/` answers only the questions about tests. |
 | NAM-07 boolean prefixes, DOC-10 explained `unsafe` blocks, SEC-06 `#[allow]`, `#[expect]` and `unsafe` with a reason, ERR-08 assertions outside tests, TYP-02 mutable statics, TYP-10 async or threads, DEP-01 `crate::`, `super::` or glob imports, TST-06 parametrised tests | Rust | `pack_rust.py`: the types of parameters, fields and `let` bindings; the comment at an `unsafe` block or an attribute; `static mut` and statics that hold a `Mutex`, an atomic or a `RefCell`; `rstest` and `test_case` attributes, or a loop with an assertion in a test |
 | DOC-07 TODO markers, DOC-09 banner comments | Rust | `lang_common.py`, from the comments the lexer finds |
+| C-01 to C-24: header guards, `goto`, unbounded string functions, whether an allocation is checked, where `realloc`'s result goes, array allocation sizes, sized integer types, the type of sizes and counts, `static` for file-local functions, typedef names for structs, macros or `static inline`, comment form, number parsing, literal formats, `default` labels, braces, the function brace, the pointer star, `sizeof` in allocations, casting `malloc`, where locals are declared, test framework, `alloca` and variable-length arrays, failure returns | C | `pack_c.py`, from the declarations `lang_cfamily.py` reads and the code with comments, literals and preprocessor lines blanked. `static` is judged against the repo's headers and the prototypes in its other files. Test files answer only the questions about tests, comments and layout. |
+| NAM-07 boolean prefixes, DOC-02 doc comment format, DOC-07 TODO markers, DOC-09 banner comments, SEC-06 suppressions and warning pragmas with a reason, ERR-08 assertions outside tests, TYP-02 mutable file-level variables, TYP-06 enums or runs of `#define` constants, TYP-08 `snprintf` or `strcat`, TYP-10 threads or processes, DEP-04 `system` and `popen` or `exec` | C | `pack_c.py`: `bool` parameters and fields; `/**`, `///` and `@param`; `NOLINT`, `cppcheck-suppress`, `coverity[...]` and `#pragma ... diagnostic ignored`; an `exec` of a shell with `-c` runs a string. DOC-02, TYP-06, TYP-08 and DEP-04 are now `source=script` in the bank. |
 | Import graph between packages | Go | Import paths resolved through the module path in `go.mod`; no edge is guessed without one |
 | Import graph between module files | Rust | `use` paths and paths spelled out in the code (`crate::`, `super::`, `self::`), followed to the longest module that has a file; the library crates of a workspace are named from their `Cargo.toml`. A `#[path]` attribute is not followed. |
 | Include graph between modules | C | `lang_c.py`: an `#include` followed to a C file of the repo as the reader resolves it. A module is a `.c` file with the `.h` file of the same name (in its directory, or anywhere when the name is unique) and the private headers beside it (`store_internal.h`); any other file is a module alone. |
@@ -177,6 +179,18 @@ Rust settles six: types are always declared, a binding is immutable unless marke
 private unless marked `pub`, a module exports only what it marks, there is no inheritance, and a value
 is released when its owner goes out of scope. A Rust file whose brackets do not pair is not valid Rust;
 it is counted as unparsed and gets no script answer.
+The C pack counts what the code shows and no more. An allocation is checked when the first statement
+after it that names the result tests it: an `if` or `while` condition, `assert`, a comparison, `?:`, or a
+macro named for checking such as `CHECK_ALLOC(p)`. Returning the result hands the check to the caller,
+and is not judged. A function is judged for `static` only when no header of the repo declares it, no
+other `.c` file declares it, it is not `main`, and no macro of the project's stands in its declaration,
+where an export macro such as `PyMODINIT_FUNC` may give it its linkage. A format is a literal when it is a
+string, a macro in capitals or a translated string, `_("...")`. An array declared in a function is a
+variable-length array when its size names something other than a macro, an enumerator or a `sizeof`.
+A `goto` to a label such as `fail`, `out` or `cleanup` is a cleanup jump; one to `retry` or `again` is
+not. A local variable is declared after statements when a statement of its own block comes before it;
+a macro alone on a line, such as `Py_BEGIN_ALLOW_THREADS`, is not counted as one.
+
 C settles five: every parameter and result has a declared type, and there are no classes, no
 inheritance, no exceptions and no comprehensions. C++ naming is still read by regular expressions in
 `lang_cpp.py`, and its local-variable naming (NAM-02) is asked of the model.
