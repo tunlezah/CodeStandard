@@ -46,6 +46,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 4. Mask comments and strings for C-like languages in the avoid search
 
+- **Status:** Done for C, C++, Go and Rust, with `stdx.lexing`. Java, JavaScript, TypeScript and C# have no lexer yet.
 - **Priority:** 2
 - **Why.** Outside Python only whole-line comments are skipped, so a pattern can match inside a string or a trailing comment.
 - **Files.** src/stdx/avoid.py, new helper beside lang_python.mask_python, tests

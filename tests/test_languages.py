@@ -1,8 +1,72 @@
 """Reading C, C++, Go and Rust: the lexers that find comments and literals, and what is built on them."""
 
+import csv
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
+from stdx.cli import main
+from stdx.languages import masked_lines
 from stdx.lexing import code_lines, comments, mask, tokens
+from stdx.util import read_jsonl
+
+LEGACY_C = """#include <string.h>
+/* strcpy(a, b) was used here once */
+void copy_name(char *d, const char *s)
+{
+    const char *why = "never call strcpy(x, y)";
+    strcpy(d, s); // strcpy(d, s) is the one real call
+}
+"""
+MAIN_GO = """package main
+
+// panic("in a comment") must not count.
+func runAll() {
+	msg := `panic("in a raw string")`
+	_ = "panic(\"in a string\")"
+	panic(msg)
+}
+"""
+LIB_RS = """/// Never call `x.unwrap()` here.
+pub fn first_byte(v: &[u8]) -> u8 {
+    let note = "v.first().unwrap()";
+    /* v.first().unwrap() /* nested .unwrap() */ still a comment */
+    *v.first().unwrap()
+}
+"""
+UTIL_CPP = """// delete buffer; in a comment
+void dropBuffer(int *buffer)
+{
+    const char *text = R"(delete buffer;)";
+    delete buffer;
+}
+"""
+SEEDS = [
+    ("S-C", "c", "unbounded copies", r"\bstrcpy\s*\(", "strcpy(d, s);"),
+    ("S-GO", "go", "panics", r"\bpanic\(", "panic(err)"),
+    ("S-RS", "rust", "unwrap", r"\.unwrap\(\)", "x.unwrap()"),
+    ("S-CPP", "cpp", "raw delete", r"\bdelete\s+\w+", "delete p;"),
+]
+
+
+class Tmp(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="stdx-lang-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def write_repo(self, files, extra=""):
+        """Write files into one repo, with a config that reads every language in it. Returns the config path."""
+        for name, text in files.items():
+            target = self.tmp / "repo" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        config = self.tmp / "stdx.toml"
+        config.write_text(
+            'min_files_per_language = 1\nrecency_months = 0\n[[repos]]\nname = "a"\npath = "repo"\n'
+            '[thresholds]\nmin_evidence_units = 1\nmin_files_per_repo = 1\n[model]\nmode = "mock"\n' + extra
+        )
+        return str(config)
 
 
 def kinds(text, lang):
@@ -133,6 +197,45 @@ class RustLexerTest(unittest.TestCase):
             [kind for kind, _ in kinds(text, "rust")],
             ["doc", "doc", "comment", "comment", "doc", "doc", "comment", "comment", "comment"],
         )
+
+
+class AvoidSearchTest(Tmp):
+    FILES = {"src/legacy.c": LEGACY_C, "src/main.go": MAIN_GO, "src/lib.rs": LIB_RS, "src/util.cpp": UTIL_CPP}
+
+    def test_a_pattern_is_searched_in_code_not_in_comments_or_strings(self):
+        seeds = self.tmp / "seeds.csv"
+        with open(seeds, "w", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["id", "lang", "what", "pattern", "example", "severity", "allowed_in", "scope", "note"])
+            writer.writerows([*seed, "high", "", "code", ""] for seed in SEEDS)
+        config = self.write_repo(self.FILES, f'[paths]\navoid_seeds = "{seeds.as_posix()}"\n')
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        found = {v["id"]: v for v in read_jsonl(self.tmp / "stdx-work" / "avoid" / "verified.jsonl")}
+        where = {key: [(e["path"], e["line"]) for e in found[key]["exceptions"]] for key in found if key[:2] == "S-"}
+        self.assertEqual(
+            where,
+            {
+                "S-C": [("src/legacy.c", 6)],
+                "S-GO": [("src/main.go", 7)],
+                "S-RS": [("src/lib.rs", 5)],
+                "S-CPP": [("src/util.cpp", 5)],
+            },
+        )
+
+    def test_answers_about_these_languages_say_whether_their_anchor_is_code(self):
+        config = self.write_repo(self.FILES)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        answers = read_jsonl(self.tmp / "stdx-work" / "obs" / "answers.jsonl")
+        for lang in ("c", "cpp", "go", "rust"):
+            places = {a["anchor_in"] for a in answers if a["lang"] == lang and a["line"]}
+            self.assertTrue(places and places <= {"code", "comment_or_string"}, (lang, places))
+        # the Rust file opens with a documentation comment, and that is where the mock's first word is
+        self.assertIn("comment_or_string", {a["anchor_in"] for a in answers if a["lang"] == "rust"})
+
+    def test_a_language_without_a_lexer_has_no_masked_lines(self):
+        self.assertIsNone(masked_lines("ruby", "puts 1 # two"))
+        self.assertEqual(masked_lines("python", "x = 1  # two"), ["x = 1       "])
+        self.assertEqual(masked_lines("go", "x := 1 // two"), ["x := 1       "])
 
 
 class CommentsTest(unittest.TestCase):

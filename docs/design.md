@@ -99,8 +99,8 @@ C/C++ local-variable naming (NAM-02) and all other language packs remain unmeasu
 An absence is reported only after a script has searched every in-scope file. Candidates come from four
 places: your seed list, rules stated in docs and comments, model proposals, and options that almost
 never win a settled question. A model-proposed pattern must compile, must match its own example line
-and must not match an empty line. For Python, comments and string contents are masked before matching.
-For other languages only whole-line comments are skipped.
+and must not match an empty line. For Python, C, C++, Go and Rust, comments and literals are blanked
+before matching, so a pattern finds code only. For other languages only whole-line comments are skipped.
 
 Labels: `Prohibited (declared)`, `Not used (verified)`, `Rare (exceptions listed)`,
 `Rarely used (sampled)`. Absence is not intent, so nothing is called an agreed prohibition until a

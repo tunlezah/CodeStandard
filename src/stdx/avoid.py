@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from .inventory import in_scope, load_inventories
-from .lang_python import mask_python
+from .languages import masked_lines
 from .measure import comment_prefixes
 from .model import cached_complete, make_model
 from .parse import parse_avoid_blocks, pattern_problem
@@ -91,7 +91,7 @@ def search(ctx, inventories, candidates):
                 continue
             text = safe_read_text(inv["path"], f["path"]) or ""
             raw = text.splitlines()
-            masked = mask_python(text) if f["lang"] == "python" else None
+            masked = masked_lines(f["lang"], text)
             prefixes = comment_prefixes(f["lang"])
             for c, rx in relevant:
                 if inv["tier"] == "production":
@@ -101,7 +101,7 @@ def search(ctx, inventories, candidates):
                         if masked is not None:
                             line = masked[number - 1] if number <= len(masked) else line
                         elif line.strip().startswith(prefixes):
-                            continue  # whole-line comment; strings are not masked outside Python
+                            continue  # no lexer for this language: only whole-line comments are skipped
                     if not rx.search(line):
                         continue
                     nearby = " ".join(raw[max(0, number - 2) : number])

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The avoid search reads code only in C, C++, Go and Rust, as it already did in Python: a pattern no longer
+  matches inside a comment or a string. Answers about these languages record `anchor_in` too. (Backlog item 4.)
 - Added `stdx.lexing`: lexers for C, C++, Go and Rust that find every comment and literal and return the code
   with them blanked, column for column. They handle C++ raw strings and digit separators, Go raw strings, and
   Rust nested comments, raw strings and lifetimes. `tools/validate/check_tokens.py` compares them with the
