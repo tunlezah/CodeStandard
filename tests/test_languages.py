@@ -2293,6 +2293,61 @@ int main(void) { return 0; }
 STORE_REPO = {"src/store.h": STORE_H, "src/store.c": STORE_C, "src/port/defs.h": "#define LOCAL static\n"}
 
 
+def c_file_with_functions(count):
+    """Return a C file with a header and count documented functions of ten lines each; every third
+    sits in an #ifdef group and every fifth is led by a macro call on the line above."""
+    header = "/* Copyright notice. */\n#include <stdio.h>\n#include \"store.h\"\n\n#define STEP_LIMIT 4\n"
+    parts = []
+    for i in range(count):
+        guarded, led = i % 3 == 1, i % 5 == 4
+        parts.append(
+            "\n" + ("#ifdef STORE_FAST\n" if guarded else "") + f"/* step{i:02d}_value explains itself. */\n"
+            + ("DEPRECATED(\"use another\")\n" if led else "") + f"static int step{i:02d}_value(int n)\n{{\n"
+            + "    n += STEP_LIMIT; /* { */\n" * 6 + "    return n;\n}\n" + ("#endif\n" if guarded else "")
+        )
+    return header + "".join(parts)
+
+
+class CChunkTest(Tmp):
+    def test_a_large_file_is_cut_at_declarations_and_keeps_its_includes(self):
+        text = c_file_with_functions(12)
+        lines = text.splitlines()
+        header_end, spans = lang_c.chunk(text, 150)
+        self.assertEqual(lines[header_end - 1], '#include "store.h"')  # the header runs to the last include
+        self.assertGreater(len(spans), 3)
+        self.assertEqual((spans[0][0], spans[-1][1]), (header_end + 1, len(lines)))
+        for (_, last), (first, _) in zip(spans, spans[1:]):
+            self.assertEqual(first, last + 1)  # nothing is left out and nothing is shown twice
+            # a chunk starts at a function's comment, or at the #ifdef that opens above it
+            self.assertRegex(lines[first - 1], r"^(/\* step\d\d_value explains itself\. \*/|#ifdef STORE_FAST)$")
+
+    def test_a_macro_that_leads_a_function_stays_with_it(self):
+        text = c_file_with_functions(10)
+        lines = text.splitlines()
+        tops = [lines[first - 1] for first, _ in lang_c.chunk(text, 120)[1]]
+        self.assertEqual(len(tops), 10)  # one function to a chunk
+        self.assertEqual(tops[9], "/* step09_value explains itself. */")  # above DEPRECATED("use another")
+        self.assertEqual(tops[4], "#ifdef STORE_FAST")  # step04 is both guarded and led
+
+    def test_one_function_larger_than_a_chunk_is_cut_by_lines_and_a_broken_file_is_not_cut(self):
+        text = "#include <stdio.h>\n\nvoid huge(void) {\n" + "    puts(\"x\");\n" * 400 + "}\n"
+        header_end, spans = lang_c.chunk(text, 200)
+        self.assertEqual(header_end, 1)
+        self.assertGreater(len(spans), 2)
+        self.assertEqual((spans[0][0], spans[-1][1]), (2, len(text.splitlines())))
+        self.assertIsNone(lang_c.chunk("int broken(int a {\n", 200))
+
+    def test_the_pipeline_shows_later_chunks_with_the_header_and_answers_still_resolve(self):
+        config = self.write_repo({"src/big.c": c_file_with_functions(40)}, "[call]\nmax_unit_tokens = 300\n")
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        units = [u for u in read_jsonl(work / "plan" / "units.jsonl") if u["path"] == "src/big.c"]
+        self.assertGreater(len(units), 1)
+        later = [u for u in units if u["start"] > 4]
+        self.assertTrue(later and all(u["header_end"] == 3 for u in later))
+        self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
+
+
 class CMeasureTest(Tmp):
     def options(self, text, path, context=None):
         found = {}

@@ -1,8 +1,10 @@
 """C support for the stages: measures a file from the declarations that lang_cfamily reads in it."""
 
+import re
+
 from .lang_cfamily import include_edges, macros_in_reach, scan, shared_view
-from .lang_common import coverage, tally
-from .lexing import comments
+from .lang_common import chunk_at, coverage, tally
+from .lexing import code_lines, comments
 from .util import name_case, regular_files, safe_read_text
 
 # question ids this module answers without a model
@@ -20,6 +22,8 @@ SOURCES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh")
 # files that are only ever included, and so are in no inventory
 INCLUDED_ONLY = (".inc", ".def", ".inl")
 NO_CONTEXT = {"edges": {}, "bodies": {}, "declared": set(), "documented": set()}
+# a directive that opens a conditional group: what follows it directly belongs with it
+OPENS_GROUP = re.compile(r"\s*#\s*if(?:n?def)?\b")
 
 
 def trailing_comment_lines(text):
@@ -188,3 +192,30 @@ def measure(text, path="", context=None):
         "symbols": outline_symbols(found),
         "imports": includes,
     }
+
+
+def declaration_top(lines, code, line):
+    """Return the line a chunk should start on for a declaration that begins on line: the top of the
+    comment block directly above it, and of an #if, #ifdef or #ifndef that opens directly above it."""
+    while line > 1 and lines[line - 2].strip() and (not code[line - 2].strip() or OPENS_GROUP.match(code[line - 2])):
+        line -= 1
+    return line
+
+
+def chunk(text, max_tokens):
+    """Split a large C file at its top-level declarations. Returns (header_end, spans), or None for a
+    file in which a bracket has no partner; the caller then cuts it by line count.
+
+    The header runs to the last #include above the first function body, capped at 60 lines; it is shown
+    again above every later chunk. A chunk starts at a declaration, or at the macro call that leads one,
+    together with the comment and the #if directly above it. It never starts inside a function unless
+    one function is larger than a chunk.
+    """
+    found = scan(text, "c")
+    if not found["balanced"]:
+        return None
+    lines, code = text.splitlines(), code_lines(text, "c")
+    first_body = min((f["line"] for f in found["functions"] if f["body"]), default=len(lines) + 1)
+    header_end = min(max((i["line"] for i in found["includes"] if i["line"] < first_body), default=0), 60)
+    starts = [declaration_top(lines, code, line) for line in found["starts"]]
+    return header_end, chunk_at(lines, header_end, starts, max_tokens)

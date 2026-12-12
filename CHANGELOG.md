@@ -15,6 +15,11 @@
   variable, type, field, constant, typedef, macro and include is read the same (13,239 functions, 17,332
   local variables); 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ, each behind
   a macro that has two meanings. No file of the 1,116 is left unread. (Part of backlog items 3 and 4.)
+- A large C file is cut at its declarations, as Go and Rust files are. A chunk starts with the comment above
+  a declaration, the macro call that leads it and an `#if` that opens directly above it, and the file's
+  includes are shown again above every later chunk. On the six C repos the 21 later chunks that began inside a
+  function now all begin at a declaration; the plan keeps its 525 units, and its input grows from 8,642,034 to
+  8,903,260 tokens with the repeated includes. A file whose brackets do not pair is still cut by line count.
 - The measure stage reads C with this reader. Scripts now answer NAM-01 to NAM-04 and DOC-01 for C: local
   variables and doc comments are newly measured, and function, type and constant names come from the
   declarations rather than line patterns. Each file is read with the macros of the files it includes, and a
