@@ -107,9 +107,9 @@ Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTE
 Columns: `id, lens, applies_to, source, lang, question, options`.
 
 - `applies_to`: `src`, `test`, `any`, `outline` or `repo`. A `repo` question has one answer for each repo
-  or module, read by a script from a manifest such as `go.mod`, `Cargo.toml` or `requirements.txt`, from
-  a crate's root file, or from the layout of its files. It is never asked of the model about source code,
-  only about a contributor guide, and one answer is enough for a repo to vote.
+  or module, read by a script from a manifest such as `go.mod`, `Cargo.toml`, `requirements.txt` or
+  `CMakeLists.txt`, from a crate's root file, or from the layout of its files. It is never asked of the model
+  about source code, only about a contributor guide, and one answer is enough for a repo to vote.
 - `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked. A
   question can be script-answered in one language and model-answered in another.
 - `lang`: empty for every language, or one language name for a language-pack question. Pack ids carry the

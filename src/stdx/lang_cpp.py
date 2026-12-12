@@ -1,14 +1,16 @@
-"""Small, conservative C++ name measurements using regular expressions.
+"""Small, conservative C++ name measurements using regular expressions, and the C++ build files.
 
-C has a reader of its own in lang_c.py; C++ is measured here until it has one too.
+C has a reader of its own in lang_c.py; C++ is measured here until it has one too. Its build files are
+read as C's are, by cbuild.py.
 """
 
 import re
 from collections import Counter
 
+from . import cbuild
 from .util import name_case
 
-MEASURED = {"NAM-01", "NAM-03", "NAM-04"}
+MEASURED = {"NAM-01", "NAM-03", "NAM-04", "DEP-05"}
 FUNCTION = re.compile(
     r"(?m)^[ \t]*(?:(?:static|inline|extern|constexpr|virtual|friend|explicit|inline)\s+)*"
     r"(?:[A-Za-z_]\w*(?:::\w+)?(?:\s*[*&])?\s+)+([A-Za-z_]\w*)\s*\("
@@ -67,3 +69,11 @@ def measure_names(text):
                 line, anchor = first[(qid, option)]
                 answers.append((qid, option, line, anchor))
     return {"answers": answers, "function_lines": [], "symbols": [], "imports": []}
+
+
+def repo_answers(root, paths):
+    """Answer DEP-05 from the build files of the repo's C++ code: [(path, 'DEP-05', option, line, anchor)].
+
+    C and C++ are built with the same tools, so the build files are read as for C; see cbuild.pinning_answers.
+    """
+    return cbuild.pinning_answers(root, {path.rpartition("/")[0] for path in paths})

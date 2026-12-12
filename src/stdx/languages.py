@@ -110,4 +110,4 @@ def repo_answers(lang, root, paths):
     """
     if lang in READERS and hasattr(READERS[lang], "repo_answers"):
         return READERS[lang].repo_answers(root, paths)
-    return []
+    return lang_cpp.repo_answers(root, paths) if lang == "cpp" else []
