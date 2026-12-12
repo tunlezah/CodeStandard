@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stdx import cargo, lang_go, lang_rust, pack_rust
+from stdx import cargo, lang_cfamily, lang_go, lang_rust, pack_rust
 from stdx.cli import main
 from stdx.inventory import header_language
 from stdx.languages import masked_lines
@@ -1902,6 +1902,333 @@ class RustPackTest(Tmp):
         for heading in ("#### RS-07", "#### RS-21", "#### RS-05", "#### RS-18"):
             self.assertIn(heading, standard)
         self.assertIn("**RS-01** (rust)", standard)  # a split is listed as an open question, not as a rule
+
+
+ORDERS_C = """/* Orders: loading and saving. */
+#ifndef ORDERS_C
+#define ORDERS_C
+
+#include <stdio.h>
+#include "orders.h"
+
+#define ORDERS_MAX 64
+#define ORDER_OK(order) ((order) != NULL)
+#define ORDERS_DEBUG
+#define order_alias order_load
+#define LOCAL static
+#define FORCE_INLINE LOCAL inline __attribute__((always_inline))
+#if defined(_WIN32)
+#  define EXPORT __declspec(dllexport)
+#else
+#  define EXPORT extern
+#endif
+
+typedef unsigned long order_id;
+typedef struct order order_t, *order_ref;
+typedef int (*order_visit)(const order_t *order, void *state);
+
+struct order {
+    order_id id;
+    char name[ORDERS_MAX], *note;
+    unsigned paid : 1;
+    struct { int x, y; } at;
+    int (*compare)(const void *, const void *);
+};
+
+typedef enum order_state {
+    ORDER_NEW,
+    ORDER_PAID = 4,
+    ORDER_GONE __attribute__((deprecated)),
+} order_state;
+
+typedef union {
+    int whole;
+    float part;
+} amount_t;
+
+static int order_count = 0;
+static const char *const names[] = {"new", "paid"};
+extern order_t *orders_head;
+EXPORT int orders_version;
+DEFINE_MUTEX(orders_lock);
+
+int order_save(const struct order *order, FILE *out);
+
+/* Loads an order.
+   Returns NULL when there is none. */
+static order_t *
+order_load(order_id id, const char *path)
+{
+    order_t *found = NULL, all[4];
+    unsigned i, total = 0;
+    FILE *in = fopen(path, "r");
+    int (*visit)(int) = NULL;
+
+    for (int tries = 0; tries < 3; tries++) {
+        struct stat state;
+        total += tries * i;
+    }
+    return found;
+}
+
+#ifdef _WIN32
+int order_open(HANDLE handle)
+#else
+int order_open(int handle)
+#endif
+{
+    if (handle) {
+        return 1;
+    }
+    return 0;
+}
+
+int order_sum(a, b)
+    int a;
+    long b;
+{
+    return a + b;
+}
+
+FORCE_INLINE int order_paid(const order_t *order) { return order->paid; }
+
+TEST(orders, load)
+{
+    int ok = 1;
+}
+
+G_DEFINE_TYPE(Order, order, G_TYPE_OBJECT)
+
+// Frees an order.
+ORDERS_DEPRECATED("use order_release")
+void order_free(struct order *order, int Py_UNUSED(flags));
+
+void (*order_handler(int signal, void (*handler)(int)))(int);
+
+#if 0
+int never(void) { return 0; }
+#endif
+
+#ifndef NDEBUG
+#  error "debug builds only"
+int broken(
+#endif
+
+#endif
+"""
+
+BUILT_NAMES_C = """#include "port/def.inc"
+
+#define FN(X) X##Order
+#define PRIVATE(x) x##_internal_only
+
+typedef struct FN(Slot) {
+    char *PRIVATE(ptr);
+    int size;
+} FN(Slot);
+
+enum {
+    PRIVATE(kGuardSize) = 32,
+    COLOURS(AS_ENUM)
+    kPlain
+};
+
+extern const PRIVATE(Entry) *PRIVATE(entry_list);
+static const MODEL("small") unsigned char kOrder[4] = {1, 2, 3, 4};
+
+API_INLINE double FN(Cost)(const FN(Slot) *slot, int Py_UNUSED(flags)) {
+    char *RESTRICT const out = slot->ptr;
+    z_const unsigned char FAR *next;
+    PRIVATE(Entry) entry;
+    BEGIN_ALLOW_THREADS
+    order_t *first = out;
+    return 0;
+}
+
+PRIVATE(Result)
+PRIVATE(Read)(const char *ptr);
+
+int class_of(int class, int new, int *template);
+"""
+
+
+class CFamilyScanTest(unittest.TestCase):
+    def setUp(self):
+        self.found = lang_cfamily.scan(ORDERS_C, "c")
+        self.functions = {f["name"]: f for f in self.found["functions"]}
+
+    def lines(self, start):
+        """Return the 1-based numbers of the fixture's lines that begin with start."""
+        return [number for number, row in enumerate(ORDERS_C.splitlines(), 1) if row.startswith(start)]
+
+    def test_functions_with_their_lines_parameters_and_storage(self):
+        load = self.functions["order_load"]
+        first = self.lines("static order_t *")[0]
+        self.assertEqual((load["line"], load["name_line"], load["end"]), (first, first + 1, first + 13))
+        self.assertEqual(load["params"], [("id", "order_id"), ("path", "const char *")])
+        self.assertEqual((load["static"], load["inline"], load["returns"]), (True, False, "order_t *"))
+        self.assertTrue(load["doc"])  # the block comment that ends on the line above
+        self.assertEqual(ORDERS_C[load["body"][0]], "{")
+        self.assertEqual(ORDERS_C[load["body"][1] - 1], "}")
+        save = self.functions["order_save"]
+        self.assertIsNone(save["body"])  # a prototype
+        self.assertEqual(save["params"], [("order", "const struct order *"), ("out", "FILE *")])
+        self.assertFalse(save["static"] or save["doc"])
+        handler = self.functions["order_handler"]  # returns a pointer to a function
+        self.assertEqual([name for name, _ in handler["params"]], ["signal", "handler"])
+        names = "order_save order_load order_open order_sum order_paid TEST order_free order_handler"
+        self.assertEqual(list(self.functions), names.split())
+
+    def test_a_header_written_once_for_each_platform_is_one_function(self):
+        opened = self.functions["order_open"]
+        first = self.lines("int order_open(HANDLE")[0]
+        self.assertEqual((opened["line"], opened["end"]), (first, first + 9))
+        self.assertEqual(opened["params"], [("handle", "HANDLE")])
+        self.assertEqual(opened["returns"], "int")
+        self.assertIn((first + 1, first + 2), self.found["left_out"])  # the #else branch
+        self.assertTrue(self.found["balanced"])
+
+    def test_old_style_definitions_and_functions_that_macros_write(self):
+        old = self.functions["order_sum"]
+        self.assertTrue(old["kr"])
+        self.assertEqual([name for name, _ in old["params"]], ["a", "b"])
+        self.assertEqual(old["end"] - old["line"], 5)
+        test = self.functions["TEST"]
+        self.assertTrue(test["macro"])  # TEST(orders, load) { ... } names no function of the file's own
+        self.assertEqual(test["locals"], [("ok", test["line"] + 2)])
+        self.assertFalse(old["macro"] or self.functions["order_load"]["macro"])
+
+    def test_storage_that_a_macro_of_the_file_stands_for(self):
+        paid = self.functions["order_paid"]  # FORCE_INLINE is LOCAL inline, and LOCAL is static
+        self.assertTrue(paid["static"] and paid["inline"])
+        values = {v["name"]: v for v in self.found["values"]}
+        self.assertEqual(list(values), ["order_count", "names", "orders_head", "orders_version"])
+        self.assertEqual((values["names"]["static"], values["names"]["const"]), (True, True))
+        self.assertTrue(values["orders_head"]["extern"])
+        # EXPORT is extern on one platform and not on the other: which one holds is the build's choice
+        self.assertFalse(values["orders_version"]["extern"])
+
+    def test_a_macro_call_above_a_declaration_leads_it(self):
+        free = self.functions["order_free"]
+        macro_line = self.lines("ORDERS_DEPRECATED")[0]
+        self.assertEqual((free["lead"], free["line"]), (macro_line, macro_line + 1))
+        self.assertTrue(free["doc"])  # the comment stands above the macro
+        self.assertEqual(free["params"][1][0], "flags")  # the name inside Py_UNUSED(flags)
+        self.assertIn(macro_line, self.found["starts"])
+        self.assertNotIn(macro_line + 1, self.found["starts"])
+        calls = dict(self.found["macro_calls"])
+        self.assertEqual(sorted(calls), ["DEFINE_MUTEX", "G_DEFINE_TYPE", "ORDERS_DEPRECATED"])
+        self.assertIn(calls["G_DEFINE_TYPE"], self.found["starts"])  # a declaration of its own
+
+    def test_types_with_their_fields_enumerators_and_typedefs(self):
+        order, state, amount = self.found["types"]
+        first = self.lines("struct order {")[0]
+        self.assertEqual((order["kind"], order["name"]), ("struct", "order"))
+        self.assertEqual((order["line"], order["end"]), (first, first + 6))
+        self.assertEqual(
+            [(name, line - first) for name, _, line in order["fields"]],
+            [("id", 1), ("name", 2), ("note", 2), ("paid", 3), ("at", 4), ("compare", 5)],
+        )
+        self.assertEqual(dict((name, kind) for name, kind, _ in order["fields"])["note"], "char *")
+        self.assertEqual((state["kind"], state["name"], state["aliases"]), ("enum", "order_state", ["order_state"]))
+        self.assertEqual([name for name, _ in state["enumerators"]], ["ORDER_NEW", "ORDER_PAID", "ORDER_GONE"])
+        self.assertEqual((amount["kind"], amount["name"], amount["aliases"]), ("union", "", ["amount_t"]))
+        self.assertEqual(
+            [(t["name"], t["kind"]) for t in self.found["typedefs"]],
+            [
+                ("order_id", "other"), ("order_t", "struct"), ("order_ref", "struct"), ("order_visit", "function"),
+                ("order_state", "enum"), ("amount_t", "union"),
+            ],
+        )
+
+    def test_local_variables(self):
+        load = self.functions["order_load"]
+        body = load["name_line"] + 1
+        self.assertEqual(
+            [(name, line - body) for name, line in load["locals"]],
+            [("found", 1), ("all", 1), ("i", 2), ("total", 2), ("in", 3), ("visit", 4), ("tries", 6), ("state", 7)],
+        )  # 'total += tries * i;' declares nothing
+
+    def test_macros_includes_and_the_guard(self):
+        kinds = {(m["name"], m["kind"]) for m in self.found["macros"]}
+        self.assertLessEqual(
+            {
+                ("ORDERS_MAX", "constant"), ("ORDER_OK", "function"), ("ORDERS_DEBUG", "flag"),
+                ("order_alias", "alias"), ("FORCE_INLINE", "code"),
+            },
+            kinds,
+        )
+        self.assertEqual(
+            [(i["path"], i["system"], i["line"]) for i in self.found["includes"]],
+            [("stdio.h", True, 5), ("orders.h", False, 6)],
+        )
+        self.assertEqual(self.found["guard"], "ifndef")
+        self.assertEqual(lang_cfamily.scan("#pragma once\nint order_count(void);\n")["guard"], "pragma_once")
+        self.assertEqual(lang_cfamily.scan("int order_count(void);\n")["guard"], "")
+
+    def test_branches_no_build_reads_are_left_out(self):
+        names = set(self.functions)
+        self.assertNotIn("never", names)  # under #if 0
+        self.assertNotIn("broken", names)  # in a branch that stops the build with #error
+        self.assertTrue(self.found["balanced"])  # although that branch opens a bracket it never closes
+        self.assertFalse(lang_cfamily.scan("int broken(int a {\n")["balanced"])
+        wrapper = '#ifdef __cplusplus\nextern "C" {\n#endif\nint order_count(void);\n#ifdef __cplusplus\n}\n#endif\n'
+        found = lang_cfamily.scan(wrapper, "c")
+        self.assertEqual([f["name"] for f in found["functions"]], ["order_count"])
+        self.assertTrue(found["balanced"])
+
+    def test_names_that_macros_build_and_macros_among_the_words(self):
+        found = lang_cfamily.scan(BUILT_NAMES_C, "c")
+        functions = {f["name"]: f for f in found["functions"]}
+        self.assertEqual(list(functions), ["Cost", "Read", "class_of"])  # FN(Cost) and PRIVATE(Read)
+        self.assertEqual([name for name, _ in functions["Cost"]["params"]], ["slot", "flags"])
+        self.assertEqual([name for name, _ in functions["Cost"]["locals"]], ["out", "next", "entry", "first"])
+        self.assertEqual(functions["Read"]["line"], functions["Read"]["name_line"] - 1)  # its type is on the line above
+        # class, new and template are names in C
+        self.assertEqual([name for name, _ in functions["class_of"]["params"]], ["class", "new", "template"])
+        slot, anonymous = found["types"]
+        self.assertEqual((slot["name"], slot["aliases"]), ("Slot", ["Slot"]))
+        self.assertEqual([name for name, _, _ in slot["fields"]], ["ptr", "size"])
+        # COLOURS(AS_ENUM) writes constants of its own: it is not one
+        self.assertEqual([name for name, _ in anonymous["enumerators"]], ["kGuardSize", "kPlain"])
+        self.assertEqual(
+            [(v["name"], v["extern"], v["static"]) for v in found["values"]],
+            [("entry_list", True, False), ("kOrder", False, True)],
+        )
+        self.assertFalse(functions["Cost"]["static"])  # nothing in this file says what API_INLINE means
+
+    def test_macros_mean_what_the_included_files_say(self):
+        files = {
+            "src/orders.c": BUILT_NAMES_C,
+            "src/port/def.inc": "#ifdef __cplusplus\n#define API_INLINE inline\n#else\n"
+            '#define API_INLINE static inline\n#endif\n#include <stdint.h>\n#include "../shared/base.h"\n',
+            "src/shared/base.h": "#define RESTRICT __restrict\n",
+            "other/port/def.inc": "#define API_INLINE\n",
+            "unrelated.h": "#define API_INLINE extern\n",
+        }
+        views = {path: lang_cfamily.shared_view(text, "c") for path, text in files.items()}
+        includes = {path: view[0] for path, view in views.items()}
+        bodies = {path: view[1] for path, view in views.items()}
+        edges = lang_cfamily.include_edges(includes, list(files))
+        self.assertEqual(edges["src/orders.c"], ["src/port/def.inc"])  # beside the file, not other/port/def.inc
+        self.assertEqual(edges["src/port/def.inc"], ["src/shared/base.h"])  # <stdint.h> is not the repo's
+        reach = lang_cfamily.macros_in_reach("src/orders.c", edges, bodies)
+        self.assertEqual(sorted(reach), ["API_INLINE", "RESTRICT"])  # through def.inc, and not from unrelated.h
+        self.assertEqual(reach["API_INLINE"], [{"static", "inline"}])  # the __cplusplus branch is not C's
+        cost = {f["name"]: f for f in lang_cfamily.scan(BUILT_NAMES_C, "c", reach)["functions"]}["Cost"]
+        self.assertTrue(cost["static"] and cost["inline"])
+
+    def test_an_include_is_looked_for_beside_the_file_then_by_its_path(self):
+        index = lang_cfamily.include_index(
+            ["a/x.h", "b/x.h", "a/m.c", "third_party/upb/upb/port/def.inc", "zutil.h", "lib/a/conf.h", "lib/b/conf.h"]
+        )
+        resolve = lang_cfamily.resolve_include
+        self.assertEqual(resolve("a/m.c", "x.h", True, index), "a/x.h")
+        self.assertEqual(resolve("a/m.c", "../zutil.h", True, index), "zutil.h")
+        self.assertEqual(resolve("a/m.c", "upb/port/def.inc", True, index), "third_party/upb/upb/port/def.inc")
+        self.assertIsNone(resolve("c/m.c", "x.h", True, index))  # two files end that way and neither is nearer
+        self.assertEqual(resolve("lib/a/m.c", "conf.h", False, index), "lib/a/conf.h")  # the nearer of the two
+        self.assertIsNone(resolve("a/m.c", "stdio.h", False, index))
 
 
 class CommentsTest(unittest.TestCase):

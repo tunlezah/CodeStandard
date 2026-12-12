@@ -1,0 +1,1128 @@
+"""C and C++ support: reads a file's declarations from its tokens, with the standard library alone.
+
+No preprocessor is run. scan() reads the file as its author wrote it: the directives are set
+aside, one branch of an #if is kept where the branches cannot stand together (a function header
+written twice), and the declarations are then walked at the top level, where each one ends at a
+semicolon or at the brace that closes its body.
+"""
+
+import posixpath
+import re
+from bisect import bisect_left, bisect_right
+
+from .lexing import code_tokens, comments, line_of, line_starts, mask, skip_group, tokens
+
+CODE = re.compile(r"[^\W\d]\w*|\d(?:'?[\w.])*|::|->|\.\.\.|[-+*/%&|^!=<>]=|[^\s\w]")
+WORD = re.compile(r"[^\W\d]\w*\Z")
+OPENERS = {"(": ")", "[": "]", "{": "}"}
+CLOSERS = set(OPENERS.values())
+TYPE_WORDS = {
+    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "bool", "_Bool", "_Complex",
+    "__int128", "auto", "wchar_t", "char8_t", "char16_t", "char32_t",
+}
+QUALIFIERS = {
+    "const", "volatile", "restrict", "__restrict", "__restrict__", "__const", "__volatile__", "_Atomic",
+    "register", "mutable",
+}
+STORAGE = {
+    "static", "extern", "typedef", "inline", "__inline", "__inline__", "__forceinline", "thread_local",
+    "_Thread_local", "__thread", "constexpr", "consteval", "constinit", "virtual", "explicit", "friend",
+}
+INLINE_WORDS = ("inline", "__inline", "__inline__", "__forceinline")
+TAGS = {"struct", "union", "enum", "class"}
+# words that are names in C and keywords in C++: a C file may call a parameter 'new' or 'class'
+CPP_ONLY = {
+    "class", "namespace", "template", "typename", "public", "private", "protected", "operator", "new", "delete",
+    "this", "throw", "try", "catch", "using", "noexcept", "override", "final", "nullptr", "true", "false",
+    "decltype", "concept", "requires", "co_await", "co_return", "co_yield", "mutable", "virtual", "explicit",
+    "friend", "consteval", "constinit", "wchar_t", "char8_t", "char16_t", "char32_t",
+}
+KEYWORDS = {
+    "cpp": TYPE_WORDS | QUALIFIERS | STORAGE | TAGS | CPP_ONLY | {
+        "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return", "goto",
+        "sizeof", "_Alignof", "alignof", "_Generic", "_Static_assert", "static_assert", "typeof", "__typeof__",
+        "__typeof",
+    }
+}
+KEYWORDS["c"] = KEYWORDS["cpp"] - CPP_ONLY
+# words that stand before a bracket group which is not part of the declaration: __attribute__((packed))
+ATTRIBUTE_WORDS = {
+    "__attribute__", "__attribute", "__declspec", "__asm__", "__asm", "asm", "_Alignas", "alignas", "__pragma",
+    "noexcept", "throw",
+}
+# words that give a type when they are called: typeof(x), _Atomic(int)
+TYPE_CALLS = {"typeof", "__typeof__", "__typeof", "typeof_unqual", "decltype", "_Atomic", "_BitInt"}
+# words that say how a function is called or warn the compiler, and name nothing
+DROPPED_WORDS = {
+    "__extension__", "_Noreturn", "__cdecl", "__stdcall", "__fastcall", "__vectorcall", "__thiscall", "__unused",
+}
+DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*([A-Za-z_]\w*)?", re.M)
+# a condition that tests one macro: FOO, !FOO, defined(FOO), !defined FOO
+ONE_TEST = re.compile(r"(!?)\s*(?:defined\b\s*)?\(?\s*(\w+)\s*\)?\Z")
+INCLUDE = re.compile(r"#\s*(?:include|include_next|import)\s*(?:<([^>\n]+)>|\"([^\"\n]+)\")")
+DEFINE = re.compile(r"[ \t]*#[ \t]*define[ \t]+([^\W\d]\w*)(\()?")
+# what the body of a macro may hold and still be a plain value: numbers, other constants, casts, arithmetic
+CONSTANT_WORDS = TYPE_WORDS | {"sizeof", "const", "struct", "u", "U", "L", "UL", "ULL", "LL"}
+NEUTRAL = (0, 0, 0, 0)
+
+
+def is_word(token):
+    """True for a name or a keyword: a token made of letters, digits and underscores that is not a number."""
+    return WORD.match(token) is not None
+
+
+def is_name(token, words):
+    """True for an identifier that is not one of words, the keywords of the file's language."""
+    return WORD.match(token) is not None and token not in words
+
+
+def is_macro_name(token):
+    """True for a name written the way macros are: capitals, digits and underscores."""
+    return WORD.match(token) is not None and token.upper() == token and token.lower() != token
+
+
+def pair_brackets(toks):
+    """Return ({open index: close index}, True when every bracket has a partner of its own kind)."""
+    forward, stack, sound = {}, [], True
+    for index, tok in enumerate(toks):
+        if tok[0] in OPENERS:
+            stack.append(index)
+        elif tok[0] in CLOSERS:
+            if not stack:
+                sound = False
+                continue
+            sound = sound and OPENERS[toks[stack[-1]][0]] == tok[0]
+            forward[stack.pop()] = index
+    for opened in stack:  # a group the file never closes runs to its end
+        forward[opened] = len(toks) - 1
+    return forward, sound and not stack
+
+
+def directives(text, code, lang):
+    """Return [(word, start, end)] for every preprocessor directive, in order.
+
+    A directive runs on over a backslash at the end of a line, and over a block comment that
+    begins on one of its lines. word is 'include', 'define', 'if' and so on, '' for a lone #.
+    """
+    inside = [(start, end) for kind, start, end in tokens(text, lang) if kind in ("comment", "doc")]
+    begins = [start for start, _ in inside]
+    out, pos = [], 0
+    for match in DIRECTIVE.finditer(code):
+        if match.start() < pos:
+            continue
+        end = match.end()
+        while True:
+            newline = code.find("\n", end)
+            if newline < 0:
+                end = len(code)
+                break
+            last = newline - 2 if code[newline - 1 : newline] == "\r" else newline - 1
+            place = bisect_right(begins, newline) - 1
+            in_comment = place >= 0 and inside[place][1] > newline
+            if in_comment or (last >= match.start() and code[last] == "\\"):
+                end = newline + 1
+            else:
+                end = newline
+                break
+        out.append((match.group(1) or "", match.start(), end))
+        pos = end
+    return out
+
+
+def conditional_groups(found, code):
+    """Arrange the conditional directives as a tree of #if groups.
+
+    Returns the groups at the top level. A group is {branches}; a branch is {word, condition,
+    body, stop, groups, error}: the directive that opens it, the offsets its text lies between,
+    the groups nested in it, and whether an #error stands in it.
+    """
+    top, stack = [], []
+    for word, start, end in found:
+        if word in ("if", "ifdef", "ifndef"):
+            group = {"branches": []}
+            (stack[-1]["branches"][-1]["groups"] if stack else top).append(group)
+            stack.append(group)
+        elif word in ("elif", "else", "elifdef", "elifndef", "endif") and stack:
+            stack[-1]["branches"][-1]["stop"] = start
+            if word == "endif":
+                stack.pop()
+                continue
+        else:
+            if word == "error" and stack:
+                stack[-1]["branches"][-1]["error"] = True
+            continue
+        condition = " ".join(code[start:end].replace("\\", " ").split()).partition(word)[2].strip()
+        branch = {"word": word, "condition": condition, "body": end, "stop": len(code), "groups": [], "error": False}
+        stack[-1]["branches"].append(branch)
+    return top
+
+
+def one_test(branch):
+    """Return (macro, True when the branch stands if the macro is set) for a branch that tests one macro."""
+    word, condition = branch["word"], branch["condition"]
+    if word in ("ifdef", "ifndef", "elifdef", "elifndef"):
+        return (condition, "ndef" not in word) if WORD.match(condition) or condition.isdigit() else None
+    match = ONE_TEST.fullmatch(condition) if word in ("if", "elif") else None
+    return (match.group(2), not match.group(1)) if match else None
+
+
+def truth(branch, known):
+    """Return True, False or None for whether a branch's condition holds, given what is known of the macros."""
+    test = one_test(branch)
+    if test is None or not (test[0].isdigit() or test[0] in known):
+        return None
+    value = int(test[0]) != 0 if test[0].isdigit() else known[test[0]]
+    return value == test[1]
+
+
+def effect(toks, begins, lo, hi, dead):
+    """Return what the tokens between two offsets do to the nesting, the dead spans among them left out.
+
+    The answer is (net braces, lowest point, net parentheses, lowest point). NEUTRAL means the
+    text opens and closes nothing that it does not close and open itself.
+    """
+    braces = parens = low_braces = low_parens = 0
+    skip, at = sorted(dead), 0
+    for index in range(bisect_left(begins, lo), bisect_left(begins, hi)):
+        token, start = toks[index][0], toks[index][1]
+        while at < len(skip) and skip[at][1] <= start:
+            at += 1
+        if at < len(skip) and skip[at][0] <= start:
+            continue
+        if token == "{":
+            braces += 1
+        elif token == "}":
+            braces -= 1
+            low_braces = min(low_braces, braces)
+        elif token == "(":
+            parens += 1
+        elif token == ")":
+            parens -= 1
+            low_parens = min(low_parens, parens)
+    return braces, low_braces, parens, low_parens
+
+
+def plainly_dead(groups, fixed):
+    """Return the (start, stop) spans of the branches that cannot hold whatever the build: #if 0, a test
+    of a macro that fixed settles, a branch after one that always holds, and a branch that ends in #error."""
+    spans = []
+    for group in groups:
+        closed = False
+        for branch in group["branches"]:
+            refused = closed or branch["error"]
+            value = False if refused else None if branch["word"] == "else" else truth(branch, fixed)
+            closed = closed or value is True
+            if value is False:
+                spans.append((branch["body"], branch["stop"]))
+            else:
+                spans += plainly_dead(branch["groups"], fixed)
+    return spans
+
+
+def header_twice(live, toks, begins):
+    """True when each branch writes the header of one function and its body follows the #endif."""
+    after = bisect_left(begins, live[-1]["stop"]) if len(live) > 1 else len(toks)
+    if after >= len(toks) or toks[after][0] != "{":
+        return False
+    last = [bisect_left(begins, branch["stop"]) - 1 for branch in live]
+    return all(at >= 0 and begins[at] >= branch["body"] and toks[at][0] == ")" for at, branch in zip(last, live))
+
+
+def resolve(group, toks, begins, fixed, assume):
+    """Decide which branches of one #if group to read. Returns the (start, stop) spans to leave out.
+
+    A branch that is plainly false (#if 0, or __cplusplus in a C file) is left out, and so is one
+    that stops the build with #error. Of the rest,
+    all are read when each stands on its own: two definitions for two platforms are both code the
+    team wrote. When a branch opens a brace or a parenthesis that another part of the file
+    closes, or each branch is a function's header with the one body below the group, the
+    branches are alternatives that cannot be read together; the first one that fits what was
+    chosen before is read, and assume remembers the choice for the groups that follow.
+    """
+    live, dead, closed = [], [], False
+    for branch in group["branches"]:
+        refused = closed or branch["error"]
+        value = False if refused else None if branch["word"] == "else" else truth(branch, fixed)
+        closed = closed or value is True
+        (dead if value is False else live).append(branch)
+    spans, trials = [(branch["body"], branch["stop"]) for branch in dead], []
+    for branch in live:
+        trial = dict(assume)
+        inner = [span for nested in branch["groups"] for span in resolve(nested, toks, begins, fixed, trial)]
+        trials.append((inner, trial, effect(toks, begins, branch["body"], branch["stop"], inner)))
+    kept = list(range(len(live)))
+    if any(result != NEUTRAL for _, _, result in trials) or header_twice(live, toks, begins):
+        kept = []
+        for index, branch in enumerate(live):
+            value = True if branch["word"] == "else" else truth(branch, assume)
+            if value is not False:
+                kept = [index]
+                if value is None and one_test(branch):
+                    assume[one_test(branch)[0]] = one_test(branch)[1]
+                break
+        spans += [(branch["body"], branch["stop"]) for index, branch in enumerate(live) if index not in kept]
+    for index in kept:
+        spans += trials[index][0]
+        assume.update(trials[index][1])
+    return spans
+
+
+def code_in_use(text, code, lang):
+    """Return (tokens, directives, spans left out) for a file: the code tokens that are read, every
+    directive, and the (start, stop) offsets of the #if branches that resolve() leaves out.
+
+    The tokens of the directives themselves and of those branches are dropped.
+    """
+    found = directives(text, code, lang)
+    starts_of = [start for _, start, _ in found]
+    toks = []
+    for tok in code_tokens(text, lang, CODE):
+        place = bisect_right(starts_of, tok[1]) - 1
+        if place < 0 or found[place][2] <= tok[1]:
+            toks.append(tok)
+    begins = [tok[1] for tok in toks]
+    fixed = {"__cplusplus": lang == "cpp"}
+    assume, dead = dict(fixed), []
+    for group in conditional_groups(found, code):
+        dead += resolve(group, toks, begins, fixed, assume)
+    dead.sort()
+    ends = [stop for _, stop in dead]
+    kept = []
+    for tok in toks:
+        place = bisect_right(ends, tok[1])
+        if place >= len(dead) or dead[place][0] > tok[1]:
+            kept.append(tok)
+    return kept, found, dead
+
+
+def closing(part):
+    """Return {position of an opening bracket: position of its partner} within one token list."""
+    pairs, stack = {}, []
+    for position, tok in enumerate(part):
+        if tok[0] in OPENERS:
+            stack.append(position)
+        elif tok[0] in CLOSERS and stack:
+            pairs[stack.pop()] = position
+    for opened in stack:
+        pairs[opened] = len(part) - 1
+    return pairs
+
+
+def top_level(part, pairs):
+    """Return the positions of the tokens of part that stand outside every bracket group.
+
+    An opening bracket counts; what it encloses, and its partner, do not.
+    """
+    positions, position = [], 0
+    while position < len(part):
+        positions.append(position)
+        position = pairs[position] + 1 if position in pairs else position + 1
+    return positions
+
+
+def decorates(part, after):
+    """True when the token at position after carries a declaration on: a word or a pointer star."""
+    if after >= len(part):
+        return False
+    token = part[after][0]
+    return token == "*" or (is_word(token) and token not in ATTRIBUTE_WORDS | DROPPED_WORDS)
+
+
+def strip_attributes(part):
+    """Return a token list without what only instructs the compiler: __attribute__((...)),
+    __declspec(...), alignas(...), [[...]] and calling conventions.
+
+    A macro called in the middle of a declaration, as BROTLI_MODEL("small") is in
+    'static const BROTLI_MODEL("small") Dictionary kDictionary', keeps its name and loses its
+    arguments, and so does typeof(x): what follows is then read as the rest of the declaration.
+    """
+    out, position = [], 0
+    while position < len(part):
+        token = part[position][0]
+        following = part[position + 1][0] if position + 1 < len(part) else ""
+        if token in ATTRIBUTE_WORDS:
+            position = skip_group(part, position + 1) if following == "(" else position + 1
+        elif token == "[" and following == "[":
+            position = skip_group(part, position)
+        elif token in DROPPED_WORDS:
+            position += 1
+        elif following == "(" and (token in TYPE_CALLS or is_macro_name(token)):
+            after = skip_group(part, position + 1)
+            out.append(part[position])
+            position = after if token in TYPE_CALLS or decorates(part, after) else position + 1
+        else:
+            out.append(part[position])
+            position += 1
+    return out
+
+
+def strip_declaration(part):
+    """Return a declaration's tokens with strip_attributes() applied outside the body of the struct, union
+    or enum it defines: the body keeps its tokens for read_fields() and read_enumerators()."""
+    pairs = closing(part)
+    for position in top_level(part, pairs):
+        if part[position][0] == "=":
+            break
+        if part[position][0] == "{":
+            close = pairs[position]
+            return strip_attributes(part[:position]) + part[position : close + 1] + strip_attributes(part[close + 1 :])
+    return strip_attributes(part)
+
+
+def split_commas(part):
+    """Split a token list at the commas that stand outside every bracket group."""
+    pairs, pieces, current, position = closing(part), [], [], 0
+    while position < len(part):
+        if part[position][0] == ",":
+            pieces.append(current)
+            current = []
+            position += 1
+        else:
+            stop = pairs.get(position, position) + 1
+            current += part[position:stop]
+            position = stop
+    return pieces + [current] if current else pieces
+
+
+def type_text(part):
+    """Return the source text of a type from its tokens, close enough to read and to compare."""
+    return " ".join(token for token, _, _ in part)
+
+
+def declarator_name(part, typed, words, wrapped=True):
+    """Return the token that names what one declarator declares, or None when it names nothing.
+
+    part is 'char *names[4]', '(*handler)(int)', 'count : 3' or, for a later declarator of the
+    same declaration, '*next'. typed says that part begins with the type: a name then needs a
+    type before it, so that 'size_t' alone, or 'struct stat', is a type and not a name. With
+    wrapped, a name handed to a macro, as in 'PyObject *Py_UNUSED(self)', is the name.
+    """
+    pairs = closing(part)
+    top = top_level(part, pairs)
+    for place, position in enumerate(top):  # an array size, a bit width or an initialiser ends the declarator
+        if part[position][0] in ("[", ":", "="):
+            top = top[:place]
+            break
+    groups = [position for position in top if part[position][0] == "("]
+    if groups:
+        first = groups[0]
+        inner = strip_attributes(part[first + 1 : pairs[first]])
+        if (inner and inner[0][0] in ("*", "^")) or len(groups) > 1:
+            outer = top_level(inner, closing(inner))
+            names = [inner[position] for position in outer if is_name(inner[position][0], words)]
+            return names[-1] if names else None
+        before = part[first - 1] if first else None
+        if not before or not is_name(before[0], words) or (typed and first < 2):
+            return None
+        built = wrapped and len(inner) == 1 and is_name(inner[0][0], words) and before[0].lower() != before[0]
+        return inner[0] if built else before
+    if not top:
+        return None
+    last = part[top[-1]]
+    carriers = [part[position][0] for position in top[:-1] if part[position][0] not in QUALIFIERS | STORAGE]
+    if not is_name(last[0], words) or (typed and not carriers):
+        return None
+    return None if typed and len(carriers) == 1 and carriers[0] in TAGS else last
+
+
+def read_params(part, words):
+    """Read a parameter list into [(name, type, name token)]; a parameter that has no name is left out."""
+    params = []
+    for piece in split_commas(strip_attributes(part)):
+        name = declarator_name(piece, True, words)
+        if name is not None:
+            params.append((name[0], type_text([tok for tok in piece if tok is not name]), name))
+    return params
+
+
+def declared(part, typed, words, wrapped=True):
+    """Yield (name token, type) for each declarator in 'int a = 1, *b, c[3]': a declaration without its
+    semicolon.
+
+    typed says whether part begins with the type, as it does unless a struct body stood there. The
+    type is the declaration's own words with the declarator's around them: 'int *' for b. See
+    declarator_name for wrapped.
+    """
+    pairs, current, position, base = closing(part), [], 0, None
+    while position <= len(part):
+        token = part[position][0] if position < len(part) else ","
+        if token == ",":
+            name = declarator_name(current, typed, words, wrapped)
+            if name is not None:
+                around = [tok[0] for tok in current if tok is not name]
+                if base is None:
+                    base = [tok[0] for tok in current[: current.index(name)] if is_word(tok[0])] if typed else []
+                    yield name, " ".join(around)
+                else:
+                    yield name, " ".join(base + around)
+            current, typed = [], False
+            position += 1
+        elif token == "=":
+            while position < len(part) and part[position][0] != ",":
+                position = pairs.get(position, position) + 1
+        else:
+            stop = pairs.get(position, position) + 1
+            current += part[position:stop]
+            position = stop
+
+
+def parameter_group(part, pairs):
+    """Return the position of the bracket that opens a function's parameter list, or None.
+
+    It is the last group at the top level, unless a macro or an attribute stands after the list
+    with a group of its own, as in 'foo(void) NONNULL(1)'.
+    """
+    groups = [position for position in top_level(part, pairs) if part[position][0] == "("]
+    while len(groups) > 1:
+        before = part[groups[-1] - 1][0]
+        after_a_group = groups[-1] >= 2 and part[groups[-1] - 2][0] == ")"
+        if after_a_group and (before.startswith("__") or is_macro_name(before)):
+            groups.pop()
+        else:
+            break
+    return groups[-1] if groups else None
+
+
+def function_header(part, pairs):
+    """Return (name token, position where the declarator begins, parameter tokens) when part declares a
+    function, else None.
+
+    The name stands before the parameter list. It may be handed to a macro that builds the real
+    name, as in 'int FN(Count)(int a)', or stand inside the declarator of the function pointer
+    that is returned, as in 'void (*signal(int sig))(int)'.
+    """
+    opened = parameter_group(part, pairs)
+    if opened is None or opened == 0:
+        return None
+    if part[opened - 1][0] != ")":
+        return part[opened - 1], opened - 1, part[opened + 1 : pairs[opened]]
+    start = next((position for position, partner in pairs.items() if partner == opened - 1), None)
+    if start is None:
+        return None
+    inner = part[start + 1 : opened - 1]
+    if start and is_word(part[start - 1][0]) and len(inner) == 1 and is_word(inner[0][0]):
+        return inner[0], start - 1, part[opened + 1 : pairs[opened]]
+    if inner and inner[0][0] == "*":
+        within = closing(inner)
+        nested = parameter_group(inner, within)
+        if nested:
+            return inner[nested - 1], start, inner[nested + 1 : within[nested]]
+    return None
+
+
+def tag_keyword(head):
+    """Return the position in head of the struct, union or enum keyword whose body opens right after
+    head, or None when the brace after head opens something else.
+
+    'struct order', 'typedef enum', 'struct PACKED order', 'struct FN(Slot)' and 'struct order :
+    base' are followed by a body. 'struct order *load(void)' is followed by the body of a function.
+    """
+    top = top_level(head, closing(head))
+    place = next((place for place in range(len(top) - 1, -1, -1) if head[top[place]][0] in TAGS), None)
+    if place is None:
+        return None
+    rest = [head[position][0] for position in top[place + 1 :]]
+    rest = rest[: rest.index(":")] if ":" in rest else rest
+    built = rest[1:] == ["("]
+    return top[place] if built or all(is_word(word) and word not in STORAGE for word in rest) else None
+
+
+def tag_name(between):
+    """Return the tag from the tokens between struct, union or enum and the brace of its body, '' when
+    it has none.
+
+    'FN(Slot)' gives Slot: a macro builds the tag from it. 'PACKED order' and 'order ENUM_INT'
+    give order: a word in capitals beside another name is a macro that decorates it.
+    """
+    spelled = [tok[0] for tok in between]
+    spelled = spelled[: spelled.index(":")] if ":" in spelled else spelled
+    if spelled[1:2] == ["("]:
+        return spelled[2] if len(spelled) == 4 and is_word(spelled[2]) else ""
+    names = [word for word in spelled if is_word(word) and word != "final"]
+    plain = [word for word in names if not is_macro_name(word)]
+    return (plain or names or [""])[-1]
+
+
+def tag_body(part, pairs):
+    """Return (position of the keyword, position of the brace) for the first struct, union or enum body
+    in a declaration, or None when it has none."""
+    for position in top_level(part, pairs):
+        if part[position][0] == "=":
+            return None
+        if part[position][0] == "{":
+            keyword = tag_keyword(part[:position])
+            return (keyword, position) if keyword is not None else None
+    return None
+
+
+def read_fields(body, words):
+    """Return [(name, type, name token)] for the members of a struct or union body.
+
+    The members of a struct defined inside it are not listed; the member that holds that struct is.
+    """
+    fields, pairs, current, position = [], closing(body), [], 0
+    while position <= len(body):
+        token = body[position][0] if position < len(body) else ";"
+        if token == ";":
+            part = strip_attributes(current)
+            inner = tag_body(part, closing(part))
+            rest = part[closing(part)[inner[1]] + 1 :] if inner else part
+            for name, kind in declared(rest, inner is None, words):
+                fields.append((name[0], kind if inner is None else f"{part[inner[0]][0]} {kind}".strip(), name))
+            current = []
+            position += 1
+        else:
+            stop = pairs.get(position, position) + 1
+            current += body[position:stop]
+            position = stop
+    return fields
+
+
+def read_enumerators(body, words):
+    """Return the name tokens of the constants an enum body lists.
+
+    A macro call in the list, one that writes constants of its own, names none; a macro in
+    capitals that is handed one name, as in 'PRIVATE(kGuardSize) = 32', builds a name from it.
+    Handed another macro and given no value, as in 'COLOURS(AS_ENUM)', it writes the constants.
+    """
+    names = []
+    for piece in split_commas(body):
+        while len(piece) > 1 and piece[1][0] == "(" and is_macro_name(piece[0][0]):  # a call before a constant
+            after = skip_group(piece, 1)
+            if after >= len(piece) or piece[after][0] == "=":
+                break
+            piece = piece[after:]
+        piece = strip_attributes(piece)
+        spelled = [tok[0] for tok in piece[:5]]
+        if spelled[1:2] != ["("]:
+            names += [piece[0]] if piece and is_name(spelled[0], words) else []
+        elif is_macro_name(spelled[0]) and spelled[3:4] == [")"] and spelled[4:5] in ([], ["="]):
+            listed = spelled[4:5] == ["="] or not is_macro_name(spelled[2])
+            names += [piece[2]] if listed and is_name(spelled[2], words) else []
+    return names
+
+
+def macro_kind(body, literals, function_like):
+    """Classify what a #define gives its name: 'function', 'flag', 'constant', 'alias' or 'code'.
+
+    body is the text after the name with comments and literals blanked; literals says whether a
+    string or a character stood in it. A flag has no value. A constant is a number, a literal or
+    arithmetic on other constants; an alias is another name; everything else is code.
+    """
+    if function_like:
+        return "function"
+    words = CODE.findall(body.replace("\\", " "))
+    if not words:
+        return "constant" if literals else "flag"
+    if len(words) == 1 and is_name(words[0], KEYWORDS["cpp"]) and not is_macro_name(words[0]):
+        return "alias"
+    plain = all(
+        word[0].isdigit() or word in CONSTANT_WORDS or is_macro_name(word) or word in "()+-*/%<>&|^~!?:,"
+        or word.endswith("_t")
+        for word in words
+    )
+    return "constant" if plain else "code"
+
+
+def read_macros(text, code, found, starts, dead):
+    """Return ([{name, line, kind}], {name: [the words of each of its definitions]}) for the #define
+    directives of a file. See macro_kind for kind. A definition inside one of the dead spans, the
+    #if branches that are not read, is listed but gives the macro no meaning."""
+    macros, bodies = [], {}
+    for word, start, end in found:
+        match = DEFINE.match(code, start, end) if word == "define" else None
+        if match:
+            body = code[match.end() : end] if not match.group(2) else ""
+            literals = any(char in "\"'" for char in text[match.end() : end]) and not body.strip(" \t\\\r\n")
+            kind = macro_kind(body, literals, bool(match.group(2)))
+            macros.append({"name": match.group(1), "line": line_of(starts, match.start(1)), "kind": kind})
+            if not any(lo <= start < hi for lo, hi in dead):
+                bodies.setdefault(match.group(1), []).append(set(CODE.findall(body)))
+    return macros, bodies
+
+
+def shared_view(text, lang):
+    """Return ([(include path, True when quoted)], {macro: [the words of each of its definitions]}): what
+    one file tells the files that include it, read as lang reads it.
+
+    The first feeds include_edges(), the second macros_in_reach().
+    """
+    code = mask(text, lang)
+    found = directives(text, code, lang)
+    dead = plainly_dead(conditional_groups(found, code), {"__cplusplus": lang == "cpp"})
+    starts = line_starts(text)
+    includes = [(include["path"], not include["system"]) for include in read_includes(text, found, starts)]
+    return includes, read_macros(text, code, found, starts, dead)[1]
+
+
+def include_index(files):
+    """Return {file name: [the repo paths that end in it]}, the index resolve_include() looks names up in."""
+    index = {}
+    for path in files:
+        index.setdefault(path.rpartition("/")[2], []).append(path)
+    return index
+
+
+def resolve_include(path, include, quoted, index):
+    """Return the repo file that an #include in the file at path names, None when it is not the repo's.
+
+    A quoted include is looked for beside the including file first. Then, for both kinds, the
+    path from the repo's root is tried, and then the files whose path ends with the include's:
+    'upb/port/def.inc' is 'third_party/upb/upb/port/def.inc' when that is the only such file,
+    or the one that shares the most leading directories with the including file.
+    """
+    folder = path.rpartition("/")[0]
+    candidates = index.get(include.rpartition("/")[2], [])
+    beside = posixpath.normpath(posixpath.join(folder, include))
+    if quoted and beside in candidates:
+        return beside
+    plain = posixpath.normpath(include)
+    if plain in candidates:
+        return plain
+    ending = [found for found in candidates if found.endswith("/" + plain)]
+    if len(ending) > 1:
+        shared = [len(posixpath.commonpath([folder, found.rpartition("/")[0]])) if folder else 0 for found in ending]
+        ending = [found for found, size in zip(ending, shared) if size == max(shared)]
+    return ending[0] if len(ending) == 1 else None
+
+
+def include_edges(includes, files):
+    """Return {file: [the repo files it includes]} from {file: [(path, quoted)]}, the includes of each."""
+    index = include_index(files)
+    edges = {}
+    for path, listed in includes.items():
+        found = [resolve_include(path, include, quoted, index) for include, quoted in listed]
+        edges[path] = sorted({target for target in found if target and target != path})
+    return edges
+
+
+def macros_in_reach(path, edges, bodies):
+    """Return {macro: [the words of each definition]} for the macros of every file that path includes,
+    itself or through another file: what scan() takes as shared. bodies holds macro_bodies() of each file."""
+    seen, queue, reach = {path}, [path], {}
+    while queue:
+        for target in edges.get(queue.pop(), []):
+            if target not in seen:
+                seen.add(target)
+                queue.append(target)
+                for name, definitions in bodies.get(target, {}).items():
+                    reach.setdefault(name, []).extend(definitions)
+    return reach
+
+
+def carrying(bodies, word):
+    """Return word and the macros that stand for it among others in every definition the file has of them.
+
+    '#define FORCE_INLINE static inline' makes FORCE_INLINE carry static, and a macro defined as
+    FORCE_INLINE carries it too. A macro that is static under one #if and not under another
+    carries nothing: which of the two holds is the build's choice.
+    """
+    names, grown = {word}, True
+    while grown:
+        more = {name for name, definitions in bodies.items() if all(names & words for words in definitions)}
+        grown = not more <= names
+        names |= more
+    return names
+
+
+def read_includes(text, found, starts):
+    """Return [{path, system, line}] for the #include directives of a file; system is True for <...>."""
+    includes = []
+    for word, start, end in found:
+        match = INCLUDE.search(text, start, end) if word in ("include", "include_next", "import") else None
+        if match:
+            path = match.group(1) or match.group(2)
+            includes.append({"path": path.strip(), "system": bool(match.group(1)), "line": line_of(starts, start)})
+    return includes
+
+
+def header_guard(code, found):
+    """Return how a header guards against being read twice: 'pragma_once', 'ifndef' or ''.
+
+    The #ifndef guard is the first directive of the file, with a #define of the same name next
+    and the #endif that closes it last.
+    """
+    rows = [(word, code[start:end].replace("#", " ", 1).split()) for word, start, end in found]
+    if any(word == "pragma" and row[1:2] == ["once"] for word, row in rows):
+        return "pragma_once"
+    if len(rows) >= 3 and [word for word, _ in rows[:2]] == ["ifndef", "define"] and rows[-1][0] == "endif":
+        return "ifndef" if rows[0][1][1:2] == rows[1][1][1:2] else ""
+    return ""
+
+
+def doc_lines(text, lang):
+    """Return {line: first line of the comment} for every line that has a comment ending just above it.
+
+    Only a comment that has its lines to itself counts; one that trails a statement describes
+    that statement. Comments on adjoining lines are one comment.
+    """
+    lines = text.splitlines()
+    owned = {}
+    for _, first, last, body in comments(text, lang):
+        if not lines[first - 1][: lines[first - 1].find(body[:2])].strip():
+            owned[last] = first
+    docs = {}
+    for last, first in owned.items():
+        while first - 1 in owned:
+            first = owned[first - 1]
+        docs[last + 1] = first
+    return docs
+
+
+def scan(text, lang="c", shared=None):
+    """Read one C or C++ file. shared holds the macros of the files it includes, as macros_in_reach()
+    gives them: a function declared with one that means static is static. Returns a dict:
+
+      functions    [{name, line, lead, name_line, end, body, static, inline, params, returns, macro, kr,
+                   doc, locals}]
+                   line is where the declaration begins, lead the first of the macro calls that stand
+                   directly above it (line itself when there are none), name_line where its name
+                   stands; body is (start, end) offsets, None for a prototype; params are
+                   [(name, type)]; macro is True when a macro call stands where the name should, as
+                   in TEST(a, b) { }; locals are [(name, line)] for the variables declared in the body
+      types        [{kind, name, line, end, fields, enumerators, aliases}]; kind is struct, union or
+                   enum; name is the tag, '' without one; fields are [(name, type, line)];
+                   enumerators [(name, line)]; aliases the typedef names given with the body
+      typedefs     [{name, line, kind}]; kind is struct, union, enum, function or other
+      values       [{name, line, static, extern, const}] for the variables at file level
+      macros       [{name, line, kind}]; kind is function, flag, constant, alias or code
+      includes     [{path, system, line}]
+      macro_calls  [(name, line)] for macro calls that stand as declarations: DEFINE_MUTEX(lock);
+      guard        how a header keeps from being read twice: 'pragma_once', 'ifndef' or ''
+      docs         {line: first line of the comment that ends just above it}
+      toks         the code tokens that were read, without directives and #if branches left out
+      left_out     [(first line, last line)] of the #if branches that were not read
+      starts       the first line of every declaration at the top level
+      balanced     False when a bracket has no partner: the file cannot be read without its build
+    """
+    code, starts, words = mask(text, lang), line_starts(text), KEYWORDS[lang]
+    toks, found_directives, dead = code_in_use(text, code, lang)
+    forward, sound = pair_brackets(toks)
+    docs = doc_lines(text, lang)
+    found = {key: [] for key in ("functions", "types", "typedefs", "values", "macro_calls", "starts")}
+    macros, bodies = read_macros(text, code, found_directives, starts, dead)
+    known = {**(shared or {}), **bodies}
+    static_words, extern_words = carrying(known, "static"), carrying(known, "extern")
+    inline_words = set().union(*(carrying(known, word) for word in INLINE_WORDS))
+    found.update(
+        macros=macros,
+        includes=read_includes(text, found_directives, starts),
+        guard=header_guard(code, found_directives),
+        docs=docs,
+        toks=toks,
+        left_out=[(line_of(starts, start), line_of(starts, max(start, stop - 1))) for start, stop in dead],
+        balanced=sound,
+    )
+
+    def line(tok):
+        return line_of(starts, tok[1])
+
+    def named(token):
+        return is_name(token, words)
+
+    def read_locals(lo, hi, known):
+        """Return [(name, line)] for the variables declared between two token indexes of a body.
+
+        known holds the names of the parameters: 'total * count;' multiplies when total is one.
+        A macro that begins a statement may be one by itself: a declaration may follow it.
+        """
+        names, index, opens, known = [], lo, True, set(known)
+        while index < hi:
+            token = toks[index][0]
+            if opens and token not in known:
+                stop, declared_here = local_declaration(index, hi)
+                names += declared_here
+                known.update(name for name, _ in declared_here)
+                if stop > index:
+                    index, opens = stop, False
+                    continue
+            opens = opens and is_macro_name(token)
+            opens = opens or token in ("{", "}", ";") or (token == "(" and toks[index - 1][0] == "for")
+            index += 1
+        return names
+
+    def qualifies(index):
+        """Return the index after a macro that stands where a qualifier does, None when there is none.
+
+        RESTRICT in 'char *RESTRICT const out' is one, FAR in 'char FAR *next' another, and so
+        is MODEL("small") in 'static const MODEL("small") uint8_t order[4]'.
+        """
+        if not is_macro_name(toks[index][0]):
+            return None
+        after = forward[index + 1] + 1 if toks[index + 1][0] == "(" else index + 1
+        return after if after < len(toks) and (is_word(toks[after][0]) or toks[after][0] == "*") else None
+
+    def type_words(index, hi, lo):
+        """Read the keywords of a declaration's type from index on. Returns (index after them, True when a
+        type keyword was among them, True when typedef was).
+
+        A macro call among them, after the first word of the statement, is read over.
+        """
+        typed = typedef = False
+        while index + 1 < hi:
+            if toks[index][0] in TYPE_WORDS | QUALIFIERS | STORAGE:
+                typed, typedef = typed or toks[index][0] in TYPE_WORDS, typedef or toks[index][0] == "typedef"
+                index += 1
+            elif index > lo and toks[index + 1][0] == "(" and qualifies(index):
+                index, typed = qualifies(index), True
+            else:
+                break
+        return index, typed, typedef
+
+    def local_declaration(lo, hi):
+        """Read a declaration that begins at token lo. Returns (index after what was read, [(name, line)]).
+
+        A declaration is a type and then a name that is followed by '=', ';', ',' '[' or ')', or
+        a pointer to a function or an array: '(*name)(' and '(*name)['. The type is keywords,
+        'struct tag' with or without a body, one name, or a macro that is called for it:
+        'order_t *next' and 'PRIVATE(order) next' at the start of a statement can only declare
+        next. A type that is one name alone stands on the line of what it declares; a macro on
+        the line above a statement is not its type. A typedef declares no variable.
+        """
+        index, typed, typedef = type_words(lo, hi, lo)
+        alone = None
+        if index < hi and toks[index][0] in TAGS:
+            index, typed = index + 1, True
+            index += index < hi and named(toks[index][0])
+            if index < hi and toks[index][0] == "{":
+                index = forward[index] + 1
+        elif index + 1 < hi and named(toks[index][0]) and (not typed or named(toks[index + 1][0])):
+            called = toks[index + 1][0] == "(" and is_macro_name(toks[index][0])
+            start = forward[index + 1] + 1 if called else index + 1
+            after_name, _, late_typedef = type_words(start, hi, lo)
+            alone = toks[index] if index == lo and after_name == start else None
+            index, typed, typedef = after_name, True, typedef or late_typedef
+        names, after_type = [], index
+        while typed and index + 1 < hi:
+            while index + 1 < hi and (toks[index][0] in QUALIFIERS | {"*", "&"} or qualifies(index)):
+                index = qualifies(index) or index + 1
+            if index + 1 >= hi:
+                break
+            after = toks[index + 1][0]
+            if toks[index][0] == "(" and after == "*" and index + 3 < hi and named(toks[index + 2][0]):
+                name, behind = toks[index + 2], toks[min(forward[index] + 1, hi - 1)][0]
+                if toks[index + 3][0] not in (")", "[") or behind not in ("(", "["):
+                    break
+                index = forward[index]
+            elif named(toks[index][0]):
+                name = toks[index]
+                if after not in ("=", ";", ",", "[", ")", ":") or (after in (")", ":") and toks[lo - 1][0] != "("):
+                    break
+            else:
+                break
+            if alone is not None and not names and line(alone) != line(name):
+                break
+            names.append((name[0], line(name)))
+            index += 1
+            while index < hi and toks[index][0] not in (",", ";", ")", ":"):
+                index = forward[index] + 1 if toks[index][0] in OPENERS else index + 1
+            if index >= hi or toks[index][0] != ",":
+                break
+            index += 1
+        if typedef or not names:
+            return (after_type if after_type > lo + 1 else lo), []
+        return index, names
+
+    def add_function(first, lead, part, header, brace, close, old_style):
+        """Record a function from its header tokens and what function_header found in them; brace and close
+        are token indexes, None for a prototype."""
+        name, cut, listed = header
+        if not named(name[0]):
+            return
+        before = [tok[0] for tok in part[:cut]]
+        params = [(tok[0], "", tok) for tok in listed if named(tok[0])] if old_style else read_params(listed, words)
+        found["functions"].append(
+            {
+                "name": name[0],
+                "line": line(first),
+                "lead": lead,
+                "name_line": line(name),
+                "end": line(toks[close]) if close is not None else line(part[-1]),
+                "body": (toks[brace][1], toks[close][2]) if brace is not None else None,
+                "static": bool(static_words & set(before)),
+                "inline": bool(inline_words & set(before)),
+                "params": [(param, kind) for param, kind, _ in params],
+                "returns": type_text([tok for tok in part[:cut] if tok[0] not in STORAGE]),
+                "macro": not [word for word in before if word not in STORAGE] and is_macro_name(name[0]),
+                "kr": old_style,
+                "doc": lead in docs or line(first) in docs,
+                "locals": read_locals(brace + 1, close, [p[0] for p in params]) if brace is not None else [],
+            }
+        )
+
+    def add_type(part, pairs, keyword, brace, typedef):
+        """Record the struct, union or enum whose body opens at part[brace]; return the declarators after it."""
+        body = part[brace + 1 : pairs[brace]]
+        kind = part[keyword][0]
+        rest = part[pairs[brace] + 1 :]
+        fields = [] if kind == "enum" else read_fields(body, words)
+        found["types"].append(
+            {
+                "kind": kind,
+                "name": tag_name(part[keyword + 1 : brace]),
+                "line": line(part[keyword]),
+                "end": line(part[pairs[brace]]),
+                "fields": [(name, kind_of, line(tok)) for name, kind_of, tok in fields],
+                "enumerators": [(tok[0], line(tok)) for tok in read_enumerators(body, words)] if kind == "enum" else [],
+                "aliases": [tok[0] for tok, _ in declared(rest, False, words)] if typedef else [],
+            }
+        )
+        return rest, kind
+
+    def add_declaration(first, lead, part):
+        """Record what a declaration that ends in a semicolon declares: a type, typedef names, a prototype
+        or variables.
+
+        'extern const table *PRIVATE(name);' declares a variable: a macro in capitals that is
+        handed one name builds the real name from it.
+        """
+        part = strip_declaration(part)
+        if not part:
+            return
+        pairs = closing(part)
+        top = top_level(part, pairs)
+        tops = [part[position][0] for position in top]
+        typedef = "typedef" in tops[:3]
+        body = tag_body(part, pairs)
+        rest, typed, kind = part, True, "other"
+        if body:
+            rest, kind = add_type(part, pairs, body[0], body[1], typedef)
+            typed = False
+        elif typedef:
+            rest = part[top[tops.index("typedef")] + 1 :]
+            kind = next((word for word in tops if word in TAGS), "other")
+        if typedef:
+            for name, around in declared(rest, typed, words, wrapped=not typed):
+                shape = "function" if "(" in around else kind
+                found["typedefs"].append({"name": name[0], "line": line(name), "kind": shape})
+            return
+        header = function_header(part, pairs) if not body and "=" not in tops else None
+        if header is not None and is_word(header[0][0]):
+            leading = [tok for tok in part[: header[1]] if tok[0] not in STORAGE and tok[0] != '"']
+            builds = is_macro_name(header[0][0]) and len(header[2]) == 1 and named(header[2][0][0])
+            if not leading:
+                found["macro_calls"].append((header[0][0], line(header[0])))
+            elif not builds:
+                add_function(first, lead, part, header, None, None, False)
+            if not (leading and builds):
+                return
+        specifiers = set(tops)
+        for name, _ in declared(rest, typed, words):
+            found["values"].append(
+                {
+                    "name": name[0],
+                    "line": line(name),
+                    "static": bool(static_words & specifiers),
+                    "extern": bool(extern_words & specifiers),
+                    "const": bool({"const", "constexpr"} & specifiers),
+                }
+            )
+
+    def old_style_body(lo, semi, hi):
+        """Return (index after the parameter list, index of the body's brace) for an old-style definition
+        whose first parameter declaration ends at token semi, or None.
+
+        In 'int add(a, b) int a; long b; {' the list holds names alone and their declarations
+        follow, one name in each at least, before the brace.
+        """
+        opened = next((index for index in range(lo, semi) if toks[index][0] == "("), None)
+        if opened is None or opened == lo or not named(toks[opened - 1][0]) or is_macro_name(toks[opened - 1][0]):
+            return None
+        listed = [tok[0] for tok in toks[opened + 1 : forward[opened]]]
+        names = set(listed[::2])
+        if not names or forward[opened] + 1 >= semi or listed[1::2] != [","] * (len(listed) // 2):
+            return None
+        if not all(named(word) for word in names) or len(listed) % 2 == 0:
+            return None
+        index, left, seen = semi + 1, len(names) - 1, {tok[0] for tok in toks[forward[opened] + 1 : semi]}
+        while index < hi:
+            token = toks[index][0]
+            if token == "{":
+                return (forward[opened] + 1, index) if names <= seen else None
+            if token in CLOSERS or token == "=" or (token == ";" and left == 0):
+                return None
+            left -= token == ";"
+            seen.add(token)
+            index = forward[index] + 1 if token in OPENERS else index + 1
+        return None
+
+    def macro_alone(lo, hi):
+        """Return the index after a macro call that stands at lo as a statement of its own, or None.
+
+        'G_DEFINE_TYPE(Order, order, G_TYPE_OBJECT)' on its line, with a declaration below it,
+        is one. 'EXPORT(int)' above 'order_count(void) {' is not: it gives that function its
+        type. Neither is 'add(a, b)' above 'int a, b;', the head of an old-style definition.
+        """
+        if lo + 1 >= hi or not named(toks[lo][0]) or toks[lo][0] in ATTRIBUTE_WORDS or toks[lo + 1][0] != "(":
+            return None
+        after = forward[lo + 1] + 1
+        if after >= hi or line(toks[after]) == line(toks[after - 1]) or not is_word(toks[after][0]):
+            return None
+        if named(toks[after][0]) and after + 1 < hi and toks[after + 1][0] == "(":
+            behind = forward[after + 1] + 1
+            if behind < hi and toks[behind][0] in ("{", ";", "("):
+                return None
+        semi = after
+        while semi < hi and toks[semi][0] not in (";", "{"):
+            semi = forward[semi] + 1 if toks[semi][0] in OPENERS else semi + 1
+        if semi < hi and toks[semi][0] == ";" and old_style_body(lo, semi, hi) is not None:
+            return None
+        return after
+
+    def read_item(lo, hi, lead):
+        """Read the declaration that begins at token lo; return the index after it."""
+        index, assigned, header_end = lo, False, None
+        while index < hi:
+            token = toks[index][0]
+            if token == "{" and not assigned:
+                close = forward[index]
+                head = strip_attributes(toks[lo : header_end or index])
+                spelled = [tok[0] for tok in head]
+                if spelled == ["extern", '"'] or (spelled[:1] == ["namespace"] and len(spelled) <= 2):
+                    read_items(index + 1, close)
+                elif header_end is None and tag_keyword(head) is not None:
+                    index = close + 1
+                    continue
+                else:
+                    header = function_header(head, closing(head))
+                    if header is not None:
+                        add_function(toks[lo], lead, head, header, index, close, header_end is not None)
+                return close + 1
+            if token == ";" and header_end is None:
+                old_style = None if assigned else old_style_body(lo, index, hi)
+                if old_style is None:
+                    add_declaration(toks[lo], lead, toks[lo:index])
+                    return index + 1
+                header_end, index = old_style
+                continue
+            assigned = assigned or token == "="
+            index = forward[index] + 1 if token in OPENERS else index + 1
+        return hi
+
+    def read_items(lo, hi):
+        """Read every declaration between two token indexes.
+
+        A macro call that stands alone directly above a declaration leads it: a comment above
+        the macro documents the declaration, and the two stay together when a file is cut.
+        """
+        index, lead, below = lo, None, 0
+        while index < hi:
+            if toks[index][0] == ";":
+                index += 1
+                continue
+            first = line(toks[index])
+            if lead is not None and first > below:
+                found["starts"].append(lead)
+                lead = None
+            alone = macro_alone(index, hi)
+            if alone is not None:
+                found["macro_calls"].append((toks[index][0], first))
+                lead, below, index = first if lead is None else lead, line(toks[alone - 1]) + 1, alone
+                continue
+            found["starts"].append(first if lead is None else lead)
+            index, lead = read_item(index, hi, first if lead is None else lead), None
+        if lead is not None:
+            found["starts"].append(lead)
+
+    read_items(0, len(toks))
+    return found

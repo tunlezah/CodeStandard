@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Added a reader for C, `lang_cfamily.py`, that finds a file's declarations from its tokens with no
+  preprocessor: functions with their parameters, lines, storage and local variables, old-style definitions
+  included; structs, unions and enums with their fields and constants; typedefs, file-level variables,
+  macros with their kind, includes and the header guard. It leaves out the `#if` branches no build reads
+  (`#if 0`, `__cplusplus` in C, a branch that ends in `#error`), reads one of the branches where they cannot
+  stand together, takes a macro called above or inside a declaration for what it is, reads the name out of
+  `FN(Name)` and `Py_UNUSED(name)`, and learns what a macro such as `LOCAL` or `FORCE_INLINE` means from the
+  file and the files it includes. `tools/validate/check_structure.py c` compares it with libclang, which it
+  calls through `ctypes`. On 660 files of hiredis, lz4, brotli, zstd, cffi, psutil, uwsgi, zlib, c-ares, upb
+  and BoringSSL's headers that clang reads without the build's flags, every function, parameter list, local
+  variable, type, field, constant, typedef, macro and include is read the same (13,239 functions, 17,332
+  local variables); 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ, each behind
+  a macro that has two meanings. No file of the 1,116 is left unread. The stages do not use the reader yet.
+  (Part of backlog items 3 and 4.)
 - A `.h` file is C or C++ by what it holds, not always C. Anything a C compiler would refuse makes it C++: a
   class, a namespace, a template, an access label, `std::`, a C++ cast, or a standard header named without
   `.h`. What stands under `#ifdef __cplusplus` does not count, and an `extern "C"` wrapper there marks a header

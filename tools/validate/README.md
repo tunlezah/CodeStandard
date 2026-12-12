@@ -20,6 +20,7 @@ prints the number of files that agree and the first differences, and exits 1 if 
 ```sh
 python3 tools/validate/check_structure.py go   /path/to/repo   # needs the go command
 python3 tools/validate/check_structure.py rust /path/to/repo   # needs cargo and the syn crate
+python3 tools/validate/check_structure.py c    /path/to/repo   # needs libclang, the library clang ships
 ```
 
 `check_structure.py` compares declarations with the language's own parser. For Go: every function with
@@ -27,7 +28,23 @@ its receiver, parameters, results and first and last line; every type with its f
 constant, variable and import; and which functions are documented. For Rust: every function with its
 visibility, parameters and the item it sits in; which functions are documented and which are tests;
 every struct, enum, union and trait with its fields, variants and derives; constants, statics, modules,
-impl blocks with their trait, every path a `use` brings in, macros and crate attributes.
+impl blocks with their trait, every path a `use` brings in, macros and crate attributes. For C: every
+function with its first and last line, its parameters, whether it is static, and its local variables;
+every struct, union and enum with its fields and constants; typedefs, file-level variables with their
+storage, macros and includes.
+
+The C check differs from the other two in one way. clang reads a file as one build does, with the macros
+expanded and one branch of each `#if` taken, and `stdx` reads it as it was written. So a name is compared
+as the file spells it, what stands in a branch the other side did not read is left out, and a declaration
+that a macro call writes whole is in neither list. A file that clang cannot read without an error, because
+a header of the build is missing, is counted and not compared. Flags after `--` go to clang:
+
+```sh
+python3 tools/validate/check_structure.py c /path/to/repo -- -I/usr/include/python3.12 -DHAVE_CONFIG_H
+```
+
+Give each repository as a path of its own: a macro means what the files a file includes say it means,
+and includes are resolved inside the path.
 
 | Language | Compared with | Result when this was written |
 | --- | --- | --- |
@@ -39,12 +56,15 @@ impl blocks with their trait, every path a `use` brings in, macros and crate att
 
 | Rust declarations | `syn` | every fact in the same 418 files: 9,530 functions with their visibility and parameters, 998 test functions, 1,061 types, 724 struct fields, 3,630 impl blocks, 4,361 use paths, 926 constants and statics, 460 modules, 258 macros. No differences. |
 
+| C declarations | libclang | 660 of 1,116 files, the ones clang reads without the build's flags (hiredis, lz4, brotli, zstd, cffi, psutil, uwsgi, zlib, c-ares, upb, BoringSSL's headers): 13,239 functions with their lines and parameters, 17,332 local variables, 986 types, 760 field lists, 226 constant lists, 941 typedefs, 10,040 macros and 2,460 includes, all the same. 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ: each stands behind a macro with two definitions, and which one holds is the build's choice. No file is left unread. |
+
 A difference on your code is worth a bug report with the few lines around it: the lexers are the
 ground everything else for these languages stands on.
 
 The Rust checks build a small helper that depends on `proc-macro2` and `syn`. On an air-gapped machine,
 vendor those crates and name the directory in a cargo config beside the helper; the Go and C checks need
-no download.
+no download. The C declarations check loads libclang with `ctypes`, so it needs the shared library and no
+Python package; set `LIBCLANG` to its path if it is not found.
 
 What the Rust reader leaves alone on purpose: inside a macro call it reads functions and nothing else,
 because a macro's arguments are tokens, not items (`forward_to_deserialize_any! { struct enum }` declares

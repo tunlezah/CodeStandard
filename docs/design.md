@@ -116,6 +116,33 @@ header: code a C compiler would refuse (a class, a namespace, a template, `std::
 stands under `#ifdef __cplusplus` is not counted. An `extern "C"` wrapper there marks a header written for
 C. A header that could still be either goes with its directory.
 
+C is read by `lang_cfamily.py`, from the tokens of `lexing.py` and without a preprocessor: the file is
+read as its authors wrote it, not as one build sees it. It finds every function with its parameters,
+first and last line, storage and local variables; structs, unions and enums with their fields and
+constants; typedefs, file-level variables, macros, includes and the header guard. Three things stand in
+for the preprocessor:
+
+- **`#if` branches.** A branch that no build reads is left out: `#if 0`, `__cplusplus` in a C file, and
+  a branch that stops with `#error`. Of the rest, all are read, because two definitions for two platforms
+  are both code the team wrote. Where the branches cannot stand together, a function header written once
+  for each platform above one body, or a brace opened in one branch and closed elsewhere, the first
+  branch that fits the earlier choices is read.
+- **Macros in a declaration.** A macro that is called alone on the line above a declaration
+  (`DEPRECATED("...")`) leads it and is not part of it. One that is called among the words of a
+  declaration (`MODEL("small")`) is an attribute. A macro in capitals that is handed one name builds a
+  name from it: `FN(Count)`, `PRIVATE(ptr)` and `Py_UNUSED(self)` declare `Count`, `ptr` and `self`.
+  `TEST(a, b) { ... }` is recorded as a function that a macro writes, and its name is not judged.
+- **What a macro means.** `#define LOCAL static` makes `LOCAL int f(void)` static. The meaning is taken
+  from the file's own definitions, else from the files it includes, directly or through another: a quoted
+  include is looked for beside the file, then from the repo's root, then by the end of its path. A
+  macro that is `static` under one `#if` and not under another has no meaning the script can know.
+
+What this does not know: a function or type that a macro call writes whole (`DEFINE_STACK_OF(X)`), the
+macros of headers outside the repo, and which of two definitions of a macro the build takes. A file in
+which a bracket has no partner after all this is counted as unparsed. `tools/validate/check_structure.py c`
+compares the reading with libclang's. The measurer for C still answers from the regular expressions of
+`lang_c.py`; it moves to this reader next.
+
 The Rust pack counts only what the code chose. A method of a trait implementation is left out of the
 error-type question, because `FromStr` or `Read` wrote its signature; so is an error type that is a type
 parameter or an associated type. `x.expect("(")?` is a parser's own method, not `Option::expect`. A
