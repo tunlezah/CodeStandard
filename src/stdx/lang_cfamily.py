@@ -67,9 +67,10 @@ NAMESPACE_WORDS = re.compile(
 )
 NAMESPACES = "namespace"  # the key under which shared_view() lists the namespaces a C++ file names
 CLASSES = "class"  # and the classes
-# 'class Store {', 'struct Shelf;' and 'class EXPORT Store final : Base'; not 'enum class'
+# 'class Store {', 'struct Shelf;' and 'class EXPORT Store final : Base'; not 'enum class', and not the absl
+# of 'friend class absl::Mutex;'
 CLASS_WORDS = re.compile(
-    r"(?<!enum)\s(?:class|struct|union)\s+(?:[A-Z][A-Z0-9_]+\s+)?([A-Za-z_]\w*)\s*(?:final\s*)?[:{;]"
+    r"(?<!\S)(?<!enum\s)(?:class|struct|union)\s+(?:[A-Z][A-Z0-9_]+\s+)?([A-Za-z_]\w*)\s*(?:final\s*)?(?::(?!:)|[{;])"
 )
 DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*([A-Za-z_]\w*)?", re.M)
 # a condition that tests one macro: FOO, !FOO, defined(FOO), !defined FOO
@@ -599,6 +600,8 @@ def declarator_name(part, typed, words, wrapped=True, valued=False):
         before = part[first - 1] if first else None
         if not before or not is_name(before[0], words) or (typed and first < 2):
             return None
+        if not typed and first == 1 and len(inner) == 1 and is_macro_name(before[0]) and is_macro_name(inner[0][0]):
+            return None  # 'struct Shard {...} ALIGN(CACHELINE_SIZE);' aligns the type and names nothing
         built = wrapped and len(inner) == 1 and is_name(inner[0][0], words) and before[0].lower() != before[0]
         return inner[0] if built else before
     if not top:
@@ -1458,10 +1461,17 @@ def scan(text, lang="c", shared=None):
         return at if at < hi and toks[at][0] == "{" else index
 
     def annotated_end(index, hi):
-        """Return the index after the macros that annotate a C++ variable from index on, as
-        ABSL_GUARDED_BY(mu) does in 'static Mutex *lock ABSL_GUARDED_BY(mu) = nullptr;'."""
-        while index + 1 < hi and is_macro_name(toks[index][0]) and len(toks[index][0]) >= 4:
-            index = forward[index + 1] + 1 if toks[index + 1][0] == "(" else index + 1
+        """Return the index after the macros and attributes that annotate a C++ declarator from index on,
+        as ABSL_GUARDED_BY(mu) does in 'static Mutex *lock ABSL_GUARDED_BY(mu) = nullptr;' and
+        __attribute__((unused)) in 'int count __attribute__((unused)) = 0;'."""
+        while index + 1 < hi:
+            word = toks[index][0]
+            if word in ("__attribute__", "__attribute", "__declspec") and toks[index + 1][0] == "(":
+                index = forward[index + 1] + 1
+            elif is_macro_name(word) and len(word) >= 4:
+                index = forward[index + 1] + 1 if toks[index + 1][0] == "(" else index + 1
+            else:
+                break
         return min(index, hi - 1)
 
     def cpp_type_end(index, hi):
@@ -1632,9 +1642,20 @@ def scan(text, lang="c", shared=None):
         return [piece[0][0] for piece in pieces]
 
     def names_values(handed, besides=""):
-        """True when every word handed names a function or a variable the file has declared, besides one."""
+        """True when every word handed names a function or a variable the file has declared, besides one,
+        or a macro that stands for a number."""
         declared_so_far = {record["name"] for key in ("functions", "values") for record in found[key]}
-        return bool(handed) and set(handed) <= declared_so_far - {besides}
+        return bool(handed) and all(word in declared_so_far - {besides} or numeric_macro(word) for word in handed)
+
+    def numeric_macro(word):
+        """True for a macro in capitals that every definition in reach gives a number, as '#define LIMIT 0' and
+        '#define DEFAULT -1' do; '#define WORD unsigned long' names a type."""
+        definitions = known.get(word) if is_macro_name(word) else None
+        return bool(definitions) and all(
+            any(piece[0].isdigit() for piece in words)
+            and all(piece[0].isdigit() or piece in "()+-*/%<>&|^~!?:," or is_macro_name(piece) for piece in words)
+            for words in definitions
+        )
 
     def value_record(name, specifiers):
         """Return the record of a variable at file level: see the docstring of scan()."""
@@ -1785,8 +1806,8 @@ def scan(text, lang="c", shared=None):
             return None
         if cpp and not is_macro_name(toks[lo][0]):
             end = annotated_end(after, hi)
-            if toks[after][0] in TRAILING_WORDS or end > after and toks[end][0] in (";", "{", "="):
-                return None  # 'Quiet(int line)' above 'const;' or 'ABSL_ATTRIBUTE_COLD;' declares a function
+            if toks[after][0] in TRAILING_WORDS or end > after and toks[end][0] in (";", "{", "=", ":"):
+                return None  # 'Quiet(int line)' above 'const;', 'ABSL_ATTRIBUTE_COLD;' or 'LOCKS(mu) : count_(0)'
         if named(toks[after][0]) and after + 1 < hi and toks[after + 1][0] == "(":
             behind = forward[after + 1] + 1
             ends = ("(",) if is_macro_name(toks[after][0]) else ("{", ";", "(")  # 'PRIVATE(Read)(...)' or a body

@@ -2792,6 +2792,58 @@ class CppScanTest(unittest.TestCase):
         # Flat is read past a value made among template arguments, 'is_enum<T>{}'; a pack's name stands before a macro
         self.assertEqual([name for name, _ in found["functions"][7]["params"]], ["len", "args"])
 
+    def test_an_annotation_before_the_initialisers_and_a_friend_in_a_namespace(self):
+        text = (
+            "class Holder {\n"
+            "  friend class absl::Status;\n"
+            "};\n"
+            "namespace absl {\n"
+            "class Status {\n"
+            "  static Status Make(int message);\n"
+            "};\n"
+            "absl::Status absl::Status::Make(int message) { return Status(); }\n"
+            "}  // namespace absl\n"
+            "class Scope {\n"
+            " public:\n"
+            "  Scope(Info* info, int method)\n"
+            "      LOCK_FUNCTION(info)\n"
+            "      : info_(info) {}\n"
+            "  Scope(const char* s)  // NOLINT\n"
+            "      __attribute__((enable_if(Valid(s), \"bad format trap\")))\n"
+            "      : info_(nullptr) {}\n"
+            " private:\n"
+            "  Info* info_ __attribute__((unused)) = nullptr;\n"
+            "};\n"
+            "#define TIMEOUT_DEFAULT 0\n"
+            "#define WORD unsigned long\n"
+            "std::atomic<int> g_timeout(\n"
+            "    TIMEOUT_DEFAULT);\n"
+            "int lookup(WORD);\n"
+            "struct Shared {\n"
+            "  int count;\n"
+            "} ALIGN_STRUCT(CACHELINE_SIZE);\n"
+            "class Pool {\n"
+            "  struct Shard {\n"
+            "    int busy;\n"
+            "  } ALIGN_STRUCT(CACHELINE_SIZE);\n"
+            "  Shard shards_[4];\n"
+            "};\n"
+        )
+        # 'friend class absl::Status;' names no class absl, so absl:: in a qualifier is the namespace
+        self.assertEqual(lang_cfamily.class_words(text), {"Holder", "Status", "Scope", "Shared", "Pool", "Shard"})
+        found = lang_cfamily.scan(text, "cpp")
+        functions = [(f["owner"], f["name"], f["name_line"], [p for p, _ in f["params"]]) for f in found["functions"]]
+        self.assertEqual(functions, [("Status", "Make", 6, ["message"]), ("Status", "Make", 8, ["message"]),
+                                     ("Scope", "Scope", 12, ["info", "method"]), ("Scope", "Scope", 15, ["s"]),
+                                     ("", "lookup", 25, [])])
+        self.assertEqual([f["kind"] for f in found["functions"]][2:4], ["constructor", "constructor"])
+        self.assertEqual(found["types"][2]["fields"], [("info_", "Info *", 19)])
+        # a macro that stands for a number is a value: 'g_timeout(TIMEOUT_DEFAULT)' makes a variable, and
+        # 'ALIGN_STRUCT(CACHELINE_SIZE)' after a body aligns the type; it builds no name from CACHELINE_SIZE
+        self.assertEqual([v["name"] for v in found["values"]], ["g_timeout"])
+        self.assertEqual([t["name"] for t in found["types"]][3:], ["Shared", "Pool", "Shard"])
+        self.assertEqual([name for name, _, _ in found["types"][4]["fields"]], ["shards_"])
+
     def test_a_macro_after_a_type_alone_is_still_the_name(self):
         text = (
             "static const size_t MAX_SIZE = 4;\nstruct stat STAT_BUF;\nvoid run(PyObject UNUSED(args));\n"
