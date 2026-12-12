@@ -1,15 +1,25 @@
 """End-to-end runs over the demo repos with the mock model. No network, no third-party packages."""
 
+import contextlib
+import io
+import os
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from stdx.cli import EXIT_CHECKPOINT, EXIT_WAITING, main
-from stdx.util import read_json, read_jsonl, read_text
+from stdx.cli import EXIT_CHECKPOINT, EXIT_MODEL_FAILURE, EXIT_WAITING, main
+from stdx.config import PACKAGE_DIR
+from stdx.evaluation import evaluate_cases, load_cases
+from stdx.mock import MockModel
+from stdx.stability import compare_runs
+from stdx.util import read_json, read_jsonl, read_text, write_json
 
 DEMO = Path(__file__).resolve().parent.parent / "examples" / "demo"
+FIXTURES = Path(__file__).resolve().parent / "data" / "reviewed_answers.jsonl"
 
 
 class PipelineTest(unittest.TestCase):
@@ -42,11 +52,32 @@ class PipelineTest(unittest.TestCase):
         # a rule in a contributor doc that the code contradicts
         self.assertIn("gamma/CONTRIBUTING.md:3", standard)
         tallies = read_json(self.work / "tallies" / "tallies.json")
+        # architecture questions are answered from one outline per repo, and that is enough for a vote
+        arc01 = tallies["languages"]["all"]["ARC-01"]
+        self.assertEqual((arc01["standing"], arc01["repos_with_vote"]), ("consensus", 3))
+        self.assertIn("#### ARC-01", standard)
         nam01 = tallies["languages"]["python"]["NAM-01"]
         self.assertEqual((nam01["standing"], nam01["winner"], nam01["sources"]), ("majority", "snake_case", ["script"]))
+        # Python answers say whether their anchor is code or only a comment or a string
+        places = {a["anchor_in"] for a in read_jsonl(self.work / "obs" / "answers.jsonl") if a["lang"] == "python"}
+        self.assertEqual(places, {"", "code", "comment_or_string"})
+        self.assertGreater(tallies["languages"]["python"]["TYP-09"]["comment_anchored_answers"], 0)
+        # a question promoted from notes is asked in round 2, and the files it was asked about are counted
+        retry = tallies["languages"]["python"]["X-001"]
+        self.assertGreaterEqual(retry["files_asked"], retry["files_with_evidence"])
+        self.assertEqual(retry["evidence_share"], round(retry["files_with_evidence"] / retry["files_asked"], 3))
+        self.assertNotIn("of 0 asked files", standard)
         self.assertEqual(self.run_cli("check"), 0)
         manifest = read_json(self.work / "out" / "manifest.json")
         self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
+
+    def test_a_credential_in_an_example_line_is_masked_everywhere_it_is_written(self):
+        (self.tmp / "repos" / "alpha" / "src" / "alpha" / "aaa_keys.py").write_text('API_TOKEN = "abc123"\n')
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertIn('API_TOKEN = "[REDACTED]"', standard)
+        written = "".join(read_text(p) for p in self.work.rglob("*") if p.is_file())
+        self.assertNotIn("abc123", written)
 
     def test_resume_repeats_no_model_call_and_gives_the_same_result(self):
         self.run_cli("run-all", "--no-checkpoints")
@@ -79,10 +110,38 @@ class PipelineTest(unittest.TestCase):
         standard = read_text(self.work / "out" / "CODING_STANDARD.md")
         self.assertIn("#### ERR-05", standard)
         self.assertIn("Decided by the team at Checkpoint B", standard)
+        # the decided rule is counted for the option the team chose: alpha follows it, beta and gamma do not
+        self.assertIn("python: decided, 1 of 3 production repos with python code follow it", standard)
+        self.assertIn("beta does print_statements", standard)
+        self.assertIn("| ERR-05 | python | gamma | custom_wrapper |", standard)
+        deviations = read_text(self.work / "out" / "deviations.csv")
+        self.assertIn("ERR-05,python,repo,beta,,,print_statements,logging_framework", deviations)
+        self.assertNotIn("NAM-01", deviations)  # a dropped rule has no deviations
         self.assertIn("Agreed at the March review.", standard)
         self.assertNotIn("#### NAM-01", standard)
         self.assertIn("Not used (verified), confirmed", standard)
         self.assertIn("keep rule and fix code", standard)
+
+    def test_a_decision_that_cannot_be_applied_is_refused(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        decisions = self.work / "checkpoints" / "decisions.toml"
+        cases = {
+            '[rules."python:ERR-05"]\nwinner = "carrier_pigeon"\n': (
+                'winner = "carrier_pigeon" is not an option; '
+                "options are: logging_framework, print_statements, custom_wrapper"
+            ),
+            '[rules."python:ERR-99"]\ndrop = true\n': "names no question of this run",
+            '[rules."python:ERR-05"]\nwiner = "logging_framework"\n': "winer is not a known key",
+            '[declared."gamma:NAM-01"]\nresolution = "ignore it"\n': "resolution must be one of",
+            '[rule."python:ERR-05"]\ndrop = true\n': "[rule] is not a section",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                decisions.write_text(text)
+                with self.assertRaises(SystemExit) as stop:
+                    self.run_cli("run-all", "--no-checkpoints", "--from-stage", "draft")
+                self.assertIn("decisions.toml", str(stop.exception))
+                self.assertIn(expected, str(stop.exception))
 
     def test_files_mode_writes_prompts_and_waits(self):
         config = read_text(self.config).replace('mode = "mock"', 'mode = "files"')
@@ -95,6 +154,21 @@ class PipelineTest(unittest.TestCase):
     def test_dry_run_sends_nothing(self):
         self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run"), 0)
         self.assertFalse((self.work / "plan" / "calls.jsonl").exists())
+
+    def test_dry_run_from_a_later_stage_makes_no_model_call(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        for name in ("clusters", "avoid", "draft", "out"):
+            shutil.rmtree(self.work / name)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run", "--from-stage", "cluster"), 0)
+        for stage in ("cluster", "avoid", "draft"):
+            self.assertEqual(self.run_cli(stage, "--dry-run"), 0)
+        self.assertEqual([p for p in self.work.rglob("raw/*.txt") if p.parent.parent.name != "obs"], [])
+        self.assertFalse((self.work / "out" / "CODING_STANDARD.md").exists())
+        # with observe answers removed, a dry run reports the pending calls and still sends nothing
+        shutil.rmtree(self.work / "obs")
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints", "--dry-run", "--from-stage", "observe-r1"), 0)
+        self.assertFalse((self.work / "obs" / "raw").exists())
+        self.assertFalse((self.work / "clusters").exists())
 
     def test_limit_caps_the_calls_sent(self):
         for stage in ("inventory", "measure", "plan"):
@@ -119,10 +193,210 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(all((u, q) in covered for u in victim["units"] for q in victim["qids"]))
         self.assertEqual(read_jsonl(self.work / "obs" / "rejects.jsonl")[0]["reason"], "not a finding line")
 
+    def planned_calls(self):
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        return {tuple(c["qids"]): c["call_id"] for c in read_jsonl(self.work / "plan" / "calls.jsonl")}
+
+    def test_rewording_a_question_or_changing_the_model_plans_new_calls(self):
+        before = self.planned_calls()
+        bank = self.tmp / "questions.csv"
+        packaged = read_text(PACKAGE_DIR / "data" / "questions.csv")
+        bank.write_text(packaged.replace("How broad are catch blocks?", "How wide are catch blocks?"))
+        base = read_text(self.config)
+        Path(self.config).write_text(base + f'[paths]\nquestions = "{bank.as_posix()}"\n')
+        reworded = self.planned_calls()
+        changed = {qids for qids in before if before[qids] != reworded[qids]}
+        self.assertTrue(changed)
+        self.assertTrue(all("ERR-02" in qids for qids in changed))
+        # an answer from one model is never reused for another
+        Path(self.config).write_text(base + 'name = "another-model"\n')
+        other_model = self.planned_calls()
+        self.assertTrue(all(before[qids] != other_model[qids] for qids in before))
+
+    def test_reask_makes_resume_send_exactly_that_call_again(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        raw = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}
+        victim = sorted((self.work / "obs" / "raw").glob("c-*.txt"))[0]
+        self.assertEqual(self.run_cli("reask", victim.stem), 0)
+        self.assertFalse(victim.exists())
+        self.assertEqual(self.run_cli("resume", "--no-checkpoints"), 0)
+        after = {p: p.stat().st_mtime_ns for p in self.work.rglob("raw/*.txt")}
+        self.assertEqual({p for p in after if after[p] != raw.get(p)}, {victim})
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("reask", "../../etc/passwd")
+        self.assertIn("is not a call id", str(stop.exception))
+
+    def test_draft_retry_is_asked_afresh_not_served_the_refused_answer(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        shutil.rmtree(self.work / "draft")
+        prompts = []
+
+        def make_model(ctx):
+            real = MockModel(ctx)
+
+            def complete(system, user, meta):
+                prompts.append(user)
+                return "I would rather not." if len(prompts) == 1 else real.complete(system, user, meta)
+
+            return types.SimpleNamespace(complete=complete)
+
+        with mock.patch("stdx.draft.make_model", make_model):
+            self.assertEqual(self.run_cli("draft"), 0)
+        # the first packet was refused whole, so its retry is the same prompt: it must reach the model again
+        self.assertEqual(prompts[0], prompts[1])
+        self.assertFalse(any(rule["auto"] for rule in read_jsonl(self.work / "draft" / "rules.jsonl")))
+
+    def set_window(self, context_tokens, max_output_tokens):
+        Path(self.config).write_text(
+            read_text(self.config)
+            + f"context_tokens = {context_tokens}\n[call]\nmax_output_tokens = {max_output_tokens}\n"
+        )
+
+    def test_a_call_that_cannot_fit_the_context_window_is_refused_before_anything_is_sent(self):
+        self.set_window(3000, 1000)
+        for stage in ("inventory", "measure"):
+            self.run_cli(stage)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("plan")
+        message = str(stop.exception)
+        self.assertIn("does not fit", message)
+        self.assertIn("model.context_tokens is 3,000, which leaves 2,000 for the prompt", message)
+        self.assertIn("Lower call.code_tokens", message)
+        self.assertFalse((self.work / "plan" / "calls.jsonl").exists())
+
+    def test_every_prompt_of_the_demo_fits_an_8k_window(self):
+        self.set_window(8000, 3000)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        review = read_text(self.work / "checkpoints" / "A_review.md")
+        self.assertIn("model.context_tokens is 8,000, so every call fits.", review)
+
+    def add_file_with_one_unanswerable_question(self):
+        """One unit whose NAM-06 answer is always refused, on the first attempt and on the retry."""
+        (self.tmp / "repos" / "alpha" / "src" / "alpha" / "odd.py").write_text(
+            "# MOCK NAM-06=not_an_option\nvalue_total = 1\n"
+        )
+
+    def test_a_few_unanswered_questions_do_not_stop_the_run(self):
+        self.add_file_with_one_unanswerable_question()
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        self.assertTrue((self.work / "out" / "CODING_STANDARD.md").exists())
+        missing = {tuple(pair) for row in read_jsonl(self.work / "obs" / "calls_done.jsonl") for pair in row["missing"]}
+        covered = {(a["unit_id"], a["qid"]) for a in read_jsonl(self.work / "obs" / "answers.jsonl")}
+        self.assertEqual([qid for _, qid in missing - covered], ["NAM-06"])
+
+    def test_unanswered_questions_above_the_stage_stop_end_the_run(self):
+        self.add_file_with_one_unanswerable_question()
+        strict = read_text(self.config).replace("[thresholds]\n", "[thresholds]\nstage_stop_unanswered_share = 0\n")
+        Path(self.config).write_text(strict)
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), EXIT_MODEL_FAILURE)
+        self.assertFalse((self.work / "tallies").exists())
+
+    def test_mock_answers_from_the_prompt_text_so_a_broken_prompt_fails(self):
+        prompts = self.tmp / "prompts"
+        shutil.copytree(PACKAGE_DIR / "prompts", prompts)
+        (prompts / "observe_user.txt").write_text("Describe the code.\n")
+        Path(self.config).write_text(read_text(self.config) + f'\n[paths]\nprompts_dir = "{prompts.as_posix()}"\n')
+        for stage in ("inventory", "measure", "plan"):
+            self.run_cli(stage)
+        self.assertEqual(self.run_cli("observe-r1"), EXIT_MODEL_FAILURE)
+        self.assertEqual(list((self.work / "obs" / "raw").glob("*.txt")), [])
+
+    def test_policy_needs_an_owner_decision_before_anything_blocks(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.assertEqual(self.run_cli("policy-init"), 0)
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        self.assertEqual({rule["decision"] for rule in policy["rules"]}, {"pending"})
+        gamma = str(self.tmp / "repos" / "gamma")
+        # nothing is approved yet, so no rule is rendered and nothing blocks
+        self.assertEqual(self.run_cli("policy-render"), 0)
+        self.assertIn("No accepted rules are recorded", read_text(self.work / "out" / "AGENTS.md"))
+        self.assertEqual(self.run_cli("conform", "--target-repo", gamma), 0)
+        # an owner accepts two rules and names a check for one of them
+        by_id = {rule["id"]: rule for rule in policy["rules"]}
+        by_id["python:NAM-01"].update(
+            decision="accept", owner="lead", rationale="PEP 8", strength="must",
+            enforcement={"type": "check", "check": "python_function_snake_case"},
+        )
+        by_id["python:ERR-02"].update(decision="accept", owner="lead", rationale="Easier to debug", strength="should")
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("policy-check"), 0)
+        self.assertEqual(self.run_cli("policy-render"), 0)
+        agents = read_text(self.work / "out" / "AGENTS.md")
+        self.assertIn("python:NAM-01", agents)
+        self.assertIn("python:ERR-02", agents)
+        self.assertNotIn("python:DEP-01", agents)
+        # only the rule with a named check blocks: gamma names its functions in camelCase, alpha does not
+        self.assertEqual(self.run_cli("conform", "--target-repo", gamma), 1)
+        self.assertEqual(self.run_cli("conform", "--target-repo", str(self.tmp / "repos" / "alpha")), 0)
+
+    def test_line_length_check_says_where_its_limit_goes(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.run_cli("policy-init")
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        rule = next(rule for rule in policy["rules"] if rule["id"] == "python:NAM-01")
+        rule.update(decision="accept", owner="lead", rationale="Readable diffs", strength="must")
+        rule["enforcement"] = {"type": "check", "check": "python_max_line_length"}
+        write_json(rules, policy)
+        alpha = str(self.tmp / "repos" / "alpha")
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("conform", "--target-repo", alpha)
+        self.assertIn('"params": {"limit": 100}', str(stop.exception))
+        rule["enforcement"]["params"] = {"limit": 40}
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("conform", "--target-repo", alpha), 1)
+        rule["enforcement"]["params"] = {"limit": 200}
+        write_json(rules, policy)
+        self.assertEqual(self.run_cli("conform", "--target-repo", alpha), 0)
+
+    def test_policy_decision_without_an_owner_is_refused(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        self.run_cli("policy-init")
+        rules = self.work / "policy" / "rules.json"
+        policy = read_json(rules)
+        policy["rules"][0].update(decision="accept", strength="must")
+        write_json(rules, policy)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("policy-check")
+        self.assertIn("owner is required for a human decision", str(stop.exception))
+
+    def test_evaluate_scores_reviewed_answers_by_language_and_question(self):
+        scores = evaluate_cases(load_cases(FIXTURES))
+        self.assertEqual((scores["python:NAM-06"]["cases"], scores["python:NAM-06"]["correct"]), (3, 2))
+        self.assertEqual(scores["python:NAM-08"]["not_present"], 1)
+        c_scores = scores["c:ERR-01"]
+        self.assertEqual((c_scores["correct"], c_scores["na"]), (1, 1))
+        # invented evidence and prose are both refused, and both leave the question unanswered
+        self.assertEqual((c_scores["rejects"], c_scores["missing"]), (2, 2))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(main(["evaluate", "--fixtures", str(FIXTURES)]), 0)
+        self.assertIn("python:NAM-06 | 3 | 66.7%", printed.getvalue())
+
+    def test_seed_compare_reports_sample_overlap_and_agreement(self):
+        self.run_cli("run-all", "--no-checkpoints")
+        other = self.tmp / "seed2.toml"
+        other.write_text("seed = 2\n" + read_text(self.config))
+        work2 = self.tmp / "work-seed2"
+        self.assertEqual(main(["--config", str(other), "--workdir", str(work2), "run-all", "--no-checkpoints"]), 0)
+        result = compare_runs([self.work, work2])
+        self.assertEqual(result["seeds"], [1, 2])
+        # the demo repos are smaller than the sample size, so both seeds read every file
+        self.assertEqual(result["sample_overlap_with_first"], result["sampled_files"])
+        self.assertTrue(result["questions"])
+        self.assertTrue(all(row["agree"] for row in result["questions"]))
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(main(["seed-compare", "--workdirs", str(self.work), str(work2)]), 0)
+        self.assertIn("python:NAM-01 | majority/snake_case, majority/snake_case | yes", printed.getvalue())
+
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")
 class GitTest(unittest.TestCase):
-    def test_pinned_commit_is_verified_and_recorded(self):
+    def committed_repo(self):
+        """Return (tmp, repo, git): a copy of the demo's alpha repo with one commit, and a git runner for it."""
         tmp = Path(tempfile.mkdtemp(prefix="stdx-git-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         repo = tmp / "repo"
@@ -135,8 +409,59 @@ class GitTest(unittest.TestCase):
             ).stdout
 
         git("init", "-q")
+        (repo / ".gitattributes").write_text("*.py filter=planted\n")
         git("add", ".")
         git("commit", "-q", "-m", "first")
+        return tmp, repo, git
+
+    def test_a_repo_cannot_make_git_run_its_programs(self):
+        tmp, repo, git = self.committed_repo()
+        marker = tmp / "program-ran.txt"
+        program, content_filter = tmp / "program.sh", tmp / "filter.sh"
+        program.write_text(f"#!/bin/sh\necho ran >> '{marker}'\n")
+        content_filter.write_text(f"#!/bin/sh\necho ran >> '{marker}'\ncat\n")  # a filter must pass content on
+        hooks = tmp / "hooks"
+        hooks.mkdir()
+        shutil.copy(program, hooks / "post-index-change")
+        for script in (program, content_filter, hooks / "post-index-change"):
+            script.chmod(0o755)
+        for key, value in (
+            ("core.fsmonitor", program), ("core.hooksPath", hooks), ("filter.planted.clean", content_filter),
+            ("filter.planted.smudge", content_filter), ("gpg.program", program), ("log.showSignature", "true"),
+        ):
+            git("config", key, str(value))
+        # a newer timestamp makes 'git status' hash the file again, through the repo's clean filter
+        source = repo / "src" / "alpha" / "fetch.py"
+        stamp = source.stat().st_mtime + 100
+        os.utime(source, (stamp, stamp))
+        config = tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "alpha"\npath = "repo"\n[model]\nmode = "mock"\n')
+        self.assertEqual(main(["--config", str(config), "inventory"]), 0)
+        self.assertFalse(marker.exists(), "a program named in the repo's git config was run")
+        self.assertFalse(read_json(tmp / "stdx-work" / "inventory" / "alpha.json")["dirty"])
+        # a real change is still seen, without git status
+        source.write_text(source.read_text() + "\n# changed after the commit\n")
+        self.assertEqual(main(["--config", str(config), "inventory"]), 0)
+        self.assertTrue(read_json(tmp / "stdx-work" / "inventory" / "alpha.json")["dirty"])
+        self.assertFalse(marker.exists())
+
+    def test_a_git_failure_is_reported_in_gits_own_words(self):
+        tmp, repo, _ = self.committed_repo()
+        shutil.rmtree(repo / ".git")
+        (repo / ".git").write_text("gitdir: /nonexistent/elsewhere\n")
+        config = tmp / "stdx.toml"
+        config.write_text('[[repos]]\nname = "alpha"\npath = "repo"\n[model]\nmode = "mock"\n')
+        with self.assertRaises(SystemExit) as stop:
+            main(["--config", str(config), "inventory"])
+        self.assertIn("git rev-parse failed in", str(stop.exception))
+        # git words this failure differently from version to version, so ask this git what it says
+        said = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
+        self.assertNotEqual(said.returncode, 0)
+        self.assertTrue(said.stderr.strip())
+        self.assertIn(said.stderr.strip(), str(stop.exception))
+
+    def test_pinned_commit_is_verified_and_recorded(self):
+        tmp, repo, git = self.committed_repo()
         head = git("rev-parse", "HEAD").strip()
         config = tmp / "stdx.toml"
         template = (

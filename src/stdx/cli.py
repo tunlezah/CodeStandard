@@ -4,6 +4,7 @@ import argparse
 import csv
 import getpass
 import random
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -39,12 +40,17 @@ STAGES = [
     "draft",
     "render",
 ]
+# stages that send prompts to the model
+MODEL_STAGES = ("observe-r1", "cluster", "observe-r2", "avoid", "draft")
 # a checkpoint must be approved before the stage it guards may run
 CHECKPOINT_BEFORE = {"observe-r1": "A", "draft": "B"}
 EXIT_REJECTS, EXIT_CHECKPOINT, EXIT_WAITING, EXIT_CHECK, EXIT_MODEL_FAILURE = 3, 10, 11, 4, 12
 
 
 def run_stage(ctx, stage, args):
+    if args.dry_run and stage in ("cluster", "avoid", "draft"):
+        log(f"{stage}: dry run, so no prompt is built or sent; this stage calls the model")
+        return {"dry_run": True}
     if stage == "inventory":
         return run_inventory(ctx, args.repo)
     if stage == "measure":
@@ -90,12 +96,19 @@ def stage_exit(ctx, stage, summary, args):
             f"{ctx.p('calls/out')} under the same file name, then run the stage again."
         )
         return EXIT_WAITING
-    if stage.startswith("observe") and (summary.get("errors", 0) or summary.get("unanswered", 0)):
-        log(
-            f"{stage}: {summary.get('errors', 0)} failed calls and {summary.get('unanswered', 0)} "
-            "unanswered question/unit pairs remain; fix the endpoint or retry before trusting this run."
+    if stage.startswith("observe") and summary.get("unanswered", 0):
+        share, stop = summary["unanswered_share"], ctx.cfg["thresholds"]["stage_stop_unanswered_share"]
+        gap = (
+            f"{stage}: {summary['unanswered']} of {summary['asked']} asked question/unit pairs have no usable "
+            f"answer ({share:.1%}); {summary.get('errors', 0)} calls failed."
         )
-        return EXIT_MODEL_FAILURE
+        if share > stop:
+            log(
+                f"{gap} That is above the {stop:.0%} stage stop. Fix the endpoint or lower call.max_units, "
+                "then run 'stdx resume'; it sends failed calls again."
+            )
+            return EXIT_MODEL_FAILURE
+        log(f"{gap} That is within the {stop:.0%} stage stop, so the run goes on; run_report.md counts them.")
     limit = ctx.cfg["thresholds"]["stage_stop_reject_rate"]
     if stage.startswith("observe") and summary.get("reject_rate", 0) > limit:
         log(
@@ -125,6 +138,9 @@ def cmd_run_all(ctx, args):
         code = stage_exit(ctx, stage, run_stage(ctx, stage, args), args)
         if code or args.dry_run and stage == "plan":
             return code
+        if args.dry_run and stage in MODEL_STAGES:
+            log(f"dry run: stopped at {stage}, the first stage that would call the model; nothing was sent")
+            return 0
     log(f"done. Draft standard: {ctx.p('out/CODING_STANDARD.md')}. Checkpoint C: review it, then 'stdx approve C'.")
     return 0
 
@@ -154,6 +170,25 @@ def cmd_status(ctx, args):
 def cmd_approve(ctx, args):
     write_text(ctx.p(f"checkpoints/{args.checkpoint}.approved"), f"approved by {getpass.getuser()} at {now_iso()}\n")
     log(f"checkpoint {args.checkpoint} approved")
+    return 0
+
+
+def cmd_reask(ctx, args):
+    """Remove one stored model answer, so the next run asks that call again. Returns 0."""
+    call_id = args.call_id
+    if not re.fullmatch(r"(c|clusters|avoid|draft)-[0-9a-f]{12}", call_id):
+        raise SystemExit(
+            f"{call_id!r} is not a call id. Observe calls look like c-0123456789ab (see obs/calls_done.jsonl and "
+            "obs/rejects.jsonl); other stages use clusters-, avoid- or draft- with the file name under <stage>/raw/."
+        )
+    stage, key = call_id.split("-", 1)
+    stored = ctx.p(f"obs/raw/{call_id}.txt") if stage == "c" else ctx.p(f"{stage}/raw/{key}.txt")
+    found = [path for path in (stored, ctx.p(f"calls/out/{call_id}.txt")) if path.exists()]
+    if not found:
+        raise SystemExit(f"no stored answer for {call_id}; nothing to ask again. 'stdx status' shows what is answered.")
+    for path in found:
+        path.unlink()
+    log(f"reask: removed the stored answer for {call_id}; 'stdx resume' will ask it again")
     return 0
 
 
@@ -298,7 +333,7 @@ def common_options(top_level):
         "--dry-run",
         action="store_true",
         default=default(False),
-        help="plan and observe: report what would be sent, send nothing",
+        help="report what would be sent; no model call is made in any stage, and run-all stops at the first one",
     )
     common.add_argument(
         "--fail-on-rejects",
@@ -339,6 +374,8 @@ def build_parser():
     sub.add_parser("check", parents=[common], help="validate working files against the schemas")
     approve = sub.add_parser("approve", parents=[common], help="approve a checkpoint")
     approve.add_argument("checkpoint", choices=["A", "B", "C"])
+    reask = sub.add_parser("reask", parents=[common], help="forget one stored model answer so it is asked again")
+    reask.add_argument("call_id", help="for example c-0123456789ab")
     audit = sub.add_parser("audit-sample", parents=[common], help="write model answers to hand-check")
     audit.add_argument("-n", type=int, default=30)
     policy_init = sub.add_parser("policy-init", parents=[common], help="create pending owner-review rules from tallies")
@@ -377,6 +414,8 @@ def main(argv=None):
         return cmd_status(ctx, args)
     if args.command == "approve":
         return cmd_approve(ctx, args)
+    if args.command == "reask":
+        return cmd_reask(ctx, args)
     if args.command == "audit-sample":
         return cmd_audit_sample(ctx, args)
     if args.command == "policy-init":

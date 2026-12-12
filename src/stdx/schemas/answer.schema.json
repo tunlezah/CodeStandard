@@ -55,6 +55,13 @@
     "anchor": {
       "type": "string"
     },
+    "anchor_in": {
+      "enum": [
+        "",
+        "code",
+        "comment_or_string"
+      ]
+    },
     "source": {
       "type": "string",
       "enum": [

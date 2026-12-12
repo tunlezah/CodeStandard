@@ -5,14 +5,18 @@ import random
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from .config import PROMPT_OVERHEAD
 from .inventory import in_scope, load_inventories
 from .lang_python import chunk_python
 from .measure import is_script_measured
+from .model import check_fits, model_fingerprint
+from .prompts import render_observe
 from .util import (
     est_tokens,
     log,
     read_jsonl,
     read_text,
+    safe_read_text,
     sha256_file,
     short_hash,
     window_chunks,
@@ -20,7 +24,6 @@ from .util import (
     write_text,
 )
 
-PROMPT_OVERHEAD = 1200  # tokens of instructions and questions around the code in one call
 GROUP_APPLIES = {
     "src": ("src", "any"),
     "test": ("test", "any"),
@@ -91,7 +94,7 @@ def units_for_file(ctx, inv, f, round2):
 
     if f["tokens"] <= call["max_unit_tokens"]:
         return [unit(1, f["lines"], 0, f["tokens"])]
-    text = read_text(Path(inv["path"]) / f["path"])
+    text = safe_read_text(inv["path"], f["path"]) or ""
     lines = text.splitlines()
     if f["lang"] == "python":
         header_end, spans = chunk_python(text, call["max_unit_tokens"])
@@ -189,18 +192,23 @@ def make_calls(ctx, units, round_):
     version = short_hash(
         *(ctx.prompt(n) for n in ("observe_system", "observe_user", "observe_closing_code", "observe_closing_doc"))
     )
+    asked_of = model_fingerprint(ctx.cfg)
     calls = []
     for (repo, lang, group), batch in make_batches(units, call_cfg):
         for lens in ctx.cfg["lenses"]:
             questions = questions_for(ctx, lang, group, lens, round_)
             step = call_cfg["max_questions"]
             for i in range(0, len(questions), step):
-                qids = [q["id"] for q in questions[i : i + step]]
+                asked = questions[i : i + step]
+                qids = [q["id"] for q in asked]
+                wording = short_hash(*(f"{q['question']}|{q['options']}|{q['absent']}" for q in asked))
                 unit_ids = [u["unit_id"] for u in batch]
                 calls.append(
                     {
                         "call_id": "c-"
-                        + short_hash("observe", round_, lens, ",".join(unit_ids), ",".join(qids), version),
+                        + short_hash(
+                            "observe", round_, lens, ",".join(unit_ids), ",".join(qids), version, wording, asked_of
+                        ),
                         "stage": "observe",
                         "round": round_,
                         "lens": lens,
@@ -216,7 +224,26 @@ def make_calls(ctx, units, round_):
     return calls
 
 
-def write_checkpoint_a(ctx, inventories, languages, sampled, units, calls):
+def largest_prompt(ctx, units, calls):
+    """Return (token estimate, call) for the biggest assembled observe prompt, or (0, None) with no calls.
+
+    Every prompt is built and measured, so a call that cannot fit the model's window stops the plan
+    with advice before anything is sent.
+    """
+    by_id = {u["unit_id"]: u for u in units}
+    questions = {q["id"]: q for q in ctx.questions}
+    largest = (0, None)
+    for call in calls:
+        system, user, _, _ = render_observe(
+            ctx, call, [by_id[u] for u in call["units"]], [questions[q] for q in call["qids"]]
+        )
+        size = check_fits(ctx, f"plan: call {call['call_id']} ({call['repo']}, {call['lens']})", system, user)
+        if size > largest[0]:
+            largest = (size, call)
+    return largest
+
+
+def write_checkpoint_a(ctx, inventories, languages, sampled, units, calls, largest):
     lines = ["# Checkpoint A: review before any model call", ""]
     lines += ["Check three things, then run `stdx approve A`.", ""]
     lines += [
@@ -232,6 +259,9 @@ def write_checkpoint_a(ctx, inventories, languages, sampled, units, calls):
             f"| {inv['repo']} | {inv['tier']} | {inv['commit'][:12]} | {'yes' if inv['dirty'] else 'no'} | "
             f"{len(in_scope(inv))} | {reason_text} |"
         )
+    links = [f"{inv['repo']} ({inv['skipped_links']})" for inv in inventories if inv.get("skipped_links")]
+    if links:
+        lines += ["", "Symbolic links are never followed or read. Skipped: " + ", ".join(links) + "."]
     lines += ["", f"Languages covered: {', '.join(languages) or 'none'}.", ""]
     skipped = Counter(
         f["lang"] for inv in inventories for f in in_scope(inv) if f["lang"] not in languages and f["lang"] != "doc"
@@ -257,11 +287,32 @@ def write_checkpoint_a(ctx, inventories, languages, sampled, units, calls):
         f"- Round 1 model calls: {len(calls)}",
         f"- Estimated input tokens: {tokens:,}",
         "- Calls per lens: " + ", ".join(f"{lens} {n}" for lens, n in sorted(per_lens.items())),
+        _window_line(ctx, largest),
         "",
         "Round 2, clustering, avoid checks and drafting usually add 20 to 35 percent.",
         "",
     ]
     write_text(ctx.p("checkpoints/A_review.md"), "\n".join(lines))
+
+
+def _window_line(ctx, largest):
+    """One Checkpoint A line: the biggest call and whether it is known to fit the model's window."""
+    size, call = largest
+    if call is None:
+        return "- Largest call: none planned."
+    cfg = ctx.cfg["call"]
+    need = size + cfg["max_output_tokens"] + cfg["reasoning_tokens"]
+    text = (
+        f"- Largest call: about {size:,} prompt tokens ({call['repo']}, {call['lens']}); with the answer and "
+        f"thinking allowances it needs about {need:,}."
+    )
+    window = ctx.cfg["model"]["context_tokens"]
+    if window:
+        return f"{text} model.context_tokens is {window:,}, so every call fits."
+    return (
+        f"{text} model.context_tokens is not set, so nothing checks this against your model's window. "
+        "Set it in the config."
+    )
 
 
 def run_plan(ctx, dry_run=False):
@@ -271,11 +322,13 @@ def run_plan(ctx, dry_run=False):
         raise SystemExit("no language has enough in-scope files; lower min_files_per_language or list languages")
     units, sampled = build_units(ctx, inventories, languages)
     calls = make_calls(ctx, units, 1)
+    largest = largest_prompt(ctx, units, calls)
     summary = {
         "languages": languages,
         "units": len(units),
         "calls": len(calls),
         "tokens": sum(c["tokens"] for c in calls),
+        "largest_prompt_tokens": largest[0],
     }
     log(f"plan: {len(units)} units, {len(calls)} round-1 calls, about {summary['tokens']:,} input tokens")
     if dry_run:
@@ -286,7 +339,7 @@ def run_plan(ctx, dry_run=False):
     kept = [c for c in kept if all(u in known for u in c["units"])]
     write_jsonl(ctx.p("plan/units.jsonl"), units)
     write_jsonl(ctx.p("plan/calls.jsonl"), calls + kept)
-    write_checkpoint_a(ctx, inventories, languages, sampled, units, calls)
+    write_checkpoint_a(ctx, inventories, languages, sampled, units, calls, largest)
     return summary
 
 

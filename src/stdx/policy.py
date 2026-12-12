@@ -6,8 +6,7 @@ import re
 from pathlib import Path
 
 from .inventory import file_role
-from .util import md_text, read_json, write_json, write_text
-from .util import any_glob
+from .util import any_glob, md_text, read_json, regular_files, safe_read_text, write_json, write_text
 
 FORMAT_VERSION = 1
 STRENGTHS = {"must", "should", "may"}
@@ -223,14 +222,17 @@ def _rule_applies(rule, path, repo, area_globs):
     return True
 
 
-def _check_python(path, check, params):
+def _check_python(repo, path, check, params):
     """Return concrete path and line findings for a supported Python check."""
-    text = path.read_text(encoding="utf-8", errors="replace")
+    text = safe_read_text(repo, path.relative_to(repo)) or ""
     findings = []
     if check == "python_max_line_length":
         limit = params.get("limit")
         if not isinstance(limit, int) or limit < 1:
-            raise SystemExit("python_max_line_length requires enforcement.limit as a positive integer")
+            raise SystemExit(
+                "python_max_line_length needs a line limit; add \"params\": {\"limit\": 100} (a positive integer) "
+                "to the rule's enforcement in the policy file"
+            )
         findings.extend(
             (number, f"line has {len(line)} characters; limit is {limit}")
             for number, line in enumerate(text.splitlines(), 1)
@@ -261,7 +263,7 @@ def conform(data, repo, area_globs=None):
     for rule in data["rules"]:
         if rule["decision"] not in {"accept", "revise"}:
             continue
-        paths = [path for path in sorted(repo.rglob("*.py")) if not path.is_symlink()]
+        paths = [repo / relative for relative in regular_files(repo) if relative.endswith(".py")]
         applicable = [path for path in paths if _rule_applies(rule, path, repo, area_globs)]
         applicable = [
             path for path in applicable
@@ -277,6 +279,6 @@ def conform(data, repo, area_globs=None):
             advisories.append(rule["id"])
             continue
         for path in applicable:
-            for line, message in _check_python(path, enforcement["check"], enforcement.get("params", {})):
+            for line, message in _check_python(repo, path, enforcement["check"], enforcement.get("params", {})):
                 findings.append((str(path.relative_to(repo)), line, rule["id"], message))
     return advisories, findings

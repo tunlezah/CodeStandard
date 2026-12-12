@@ -1,14 +1,20 @@
 # Backlog
 
-Each item is small enough for one merge request. `issues/issues.csv` holds the same items for GitLab's
+Each item is small enough for one merge request. `issues/issues.csv` holds the open items for GitLab's
 issue import. Priority 1 proves the design, 2 widens language coverage, 3 improves evidence quality,
 4 adds standard-management features.
 
 Items 24 to 44 come from a review of version 0.1 that used stub models and synthetic repositories.
 They use the same priority numbers: 1 also covers failures that give a wrong result with no error,
-2 also covers reading repositories we do not trust. Do items 24 to 30 before the pilot in item 1:
-until they are done a pilot can pass while the run states rules the code does not support. Several
-of these items hold two or three related fixes. Split one into separate merge requests if it grows.
+2 also covers reading repositories we do not trust. Items 24 to 30 had to come before the pilot in
+item 1, because without them a pilot could pass while the run stated rules the code does not support.
+They are now done, apart from the open parts of items 26 and 27. Several of these items hold two or
+three related fixes. Split one into separate merge requests if it grows.
+
+A **Status** line marks an item that is done or partly done; `CHANGELOG.md` says what changed.
+`issues/issues.csv` holds only the items that are still open. Items 45 onward come from a second review,
+which ran the tool on real C and Python code and answered a few of its prompts with a real model. The
+defects that review found and fixed are in the changelog; these items are what it left open.
 
 ## 1. Run the pilot against the real model and record the results
 
@@ -30,6 +36,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 3. Add a C and C++ measurer for naming questions
 
+- **Status:** Done. `src/stdx/lang_c.py` measures function, type and macro names for C and C++.
 - **Priority:** 2
 - **Why.** NAM-01 to NAM-04 are script-measured only for Python. For C and C++ they go to the model, which costs calls and accuracy.
 - **Files.** src/stdx/measure.py, new src/stdx/lang_c.py, tests/test_measure.py
@@ -93,6 +100,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 10. Report stability across sampling seeds
 
+- **Status:** Done as `stdx seed-compare --workdirs DIR...`, which compares completed runs.
 - **Priority:** 3
 - **Why.** Bootstrap stability resamples the files already drawn. It does not show what a different sample would have found.
 - **Files.** src/stdx/cli.py, src/stdx/tally.py
@@ -147,6 +155,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 16. Handle git submodules, LFS pointers and remote URLs
 
+- **Status:** Partly done: Git LFS pointer files are excluded. Open: submodule counts and the remote URL in the manifest.
 - **Priority:** 3
 - **Why.** Submodule links are skipped silently, LFS pointer files are read as text, and the manifest records only the local path.
 - **Files.** src/stdx/inventory.py, src/stdx/render.py
@@ -183,6 +192,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 20. CI job that checks a repo against the agreed standard
 
+- **Status:** Partly done: `stdx conform` runs two Python checks named by owner-approved rules. Open: checks derived from script-measured rules, other languages, a CI example, and item 46.
 - **Priority:** 4
 - **Why.** Once a standard is approved, new code should be checked against the script-measured rules.
 - **Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs
@@ -201,6 +211,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 22. Decide what to do about areas outside the bank
 
+- **Status:** Done. See `docs/scope-decisions.md`.
 - **Priority:** 4
 - **Why.** Process, test strategy, operations and security process are listed as not covered. The team should decide whether they get their own documents.
 - **Files.** docs/review-response.md, src/stdx/render.py (NOT_COVERED)
@@ -219,6 +230,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 24. Treat empty, failed and cut-off model calls as failures
 
+- **Status:** Done. Failed, empty and cut-off calls are not stored as answers, and a stage stops when more than `thresholds.stage_stop_unanswered_share` of the asked questions has no usable answer.
 - **Priority:** 1
 - **Why.** A call that fails or returns no text counts as done. With every answer empty the run exits 0, writes a standard from script answers alone, and 'stdx check' reports 0 problems. The reject rate counts lines, so it reads 0%, and an empty answer is cached and never asked again.
 - **Files.** src/stdx/model.py, src/stdx/observe.py, src/stdx/cli.py, src/stdx/render.py, README.md, tests/test_other_paths.py, tests/test_pipeline.py
@@ -228,6 +240,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 25. Strip thinking text before parsing and allow extra request parameters
 
+- **Status:** Done.
 - **Priority:** 1
 - **Why.** A reasoning model can put its thinking in the answer text. Answer-shaped lines inside it were accepted as findings in observe, cluster, avoid and draft. The request holds only the model, messages, temperature and max_tokens, so an operator cannot send the server's switch for thinking.
 - **Files.** src/stdx/parse.py, src/stdx/model.py, src/stdx/config.py, src/stdx/data/stdx.example.toml, docs/offline-setup.md, tests/test_parse.py, tests/test_other_paths.py
@@ -237,6 +250,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 26. Stop starred and NA answers from creating rules
 
+- **Status:** Partly done: a 'not there' option never votes, and `min_evidence_share` applies to every question, promoted ones included. Open: make the two observe prompts agree on NA versus a starred option, and calibrate the 0.2 in the pilot.
 - **Priority:** 1
 - **Why.** An option that ends in a star (the 'not there' options) needs no line or anchor but votes as evidence, and NA answers are dropped before counting. A model that names the usual option for a construct the code does not have then supplies the only evidence, and all of it agrees. In a simulation, 5% of such answers produced rules such as 'We use async await' for code with no async in it, with no warning.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/config.py, src/stdx/schemas/tally_entry.schema.json, docs/file-contracts.md, src/stdx/prompts/observe_system.txt, src/stdx/prompts/observe_user.txt, tests/test_tally.py
@@ -246,6 +260,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 27. Show what consensus and stable are counted over
 
+- **Status:** Partly done: each rule shows the repos and files it is counted over, repos are counted per language, `min_files_per_repo` exists and the stability wording is corrected. Open: name the repos that gave no evidence.
 - **Priority:** 1
 - **Why.** Consensus is a share of the repos that happened to give evidence. The demo calls NAM-05 a team-wide practice on '2 of 2 repos, 3 of 3 files' although it has three production repos, and a repo with one file has a full vote. 'Stable under resampling' redraws only the files with evidence, so it says nothing about model error or about a different sample.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/config.py, docs/design.md, tests/test_tally.py, tests/test_pipeline.py
@@ -255,6 +270,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 28. Strengthen the anchor check
 
+- **Status:** Done.
 - **Priority:** 1
 - **Why.** An answer is accepted when its anchor is any text found on the cited line, so one character is enough and a wrong option passes: 'full_words' was accepted for the line 'def ld_cfg(p):' with the anchor 'e'. The example lines in the prompt are accepted when a model copies them. A comment that claims something is accepted as proof of it.
 - **Files.** src/stdx/parse.py, src/stdx/prompts/observe_user.txt, src/stdx/schemas/answer.schema.json, docs/file-contracts.md, tests/test_parse.py
@@ -264,6 +280,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 29. Key cached answers on the model and the question text
 
+- **Status:** Done.
 - **Priority:** 1
 - **Why.** Call ids hash question ids and prompt templates but not the question wording, its options, the model name or the sampling settings. After a question is reworded or the model is changed, old answers are reused without a word. A half-written answer file is trusted for good, and the draft retry sends the same prompt and gets its own cached answer back.
 - **Files.** src/stdx/plan.py, src/stdx/model.py, src/stdx/observe.py, src/stdx/draft.py, src/stdx/util.py, src/stdx/cli.py, README.md, tests/test_pipeline.py
@@ -273,6 +290,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 30. Add a context window setting and fit every call to it
 
+- **Status:** Done, with two differences. `max_unit_tokens` is not held below a third of `code_tokens`, because that would refuse the pilot's own settings. The avoid lists are not trimmed to the budget; an avoid prompt that does not fit stops with advice.
 - **Priority:** 1
 - **Why.** Nothing checks a prompt against the model's window. On ordinary Python the largest default call was about 105,000 characters, which is 35k to 44k tokens with the answer. Clustering sends up to 150 notes whatever the settings, the per-repo outline is sent whole, and the avoid prompt grows with the seed list. A full answer is about 2,500 tokens by the tool's own estimate against a cap of 2,000.
 - **Files.** src/stdx/config.py, src/stdx/plan.py, src/stdx/cluster.py, src/stdx/measure.py, src/stdx/avoid.py, src/stdx/data/stdx.example.toml, docs/pilot.md, docs/decisions.md, tests/test_pipeline.py
@@ -282,6 +300,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 31. Run git safely in repositories we do not trust
 
+- **Status:** Done. The operator's global and system git config are still read, so that a `safe.directory` entry works.
 - **Priority:** 2
 - **Why.** inventory runs git ls-files, status and log inside each repo. A repo that arrives as a directory or an archive can carry a .git/config that makes those commands run a program: a file system monitor, a hook, a filter driver or a signature program. All four ran in the review.
 - **Files.** src/stdx/inventory.py, docs/offline-setup.md, tests/test_pipeline.py
@@ -291,6 +310,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 32. Read only regular files inside the repo and mask secrets in snippets
 
+- **Status:** Done for file reads and for stored snippets. The masking gaps that remain are item 45.
 - **Priority:** 2
 - **Why.** The rule that symlinks are not followed covers one loop. A requirements file linked to a credentials file outside the repo was read and its line printed in the standard, a linked directory was followed, and a link to /dev/zero used up memory. Credentials in code are copied as examples into the standard, the tallies and the audit sample.
 - **Files.** src/stdx/util.py, src/stdx/inventory.py, src/stdx/measure.py, src/stdx/prompts.py, src/stdx/tally.py, src/stdx/render.py, src/stdx/cli.py, tests/test_measure.py, tests/test_pipeline.py
@@ -300,6 +320,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 33. Keep model traffic on the configured endpoint
 
+- **Status:** Done.
 - **Priority:** 2
 - **Why.** The HTTP client takes proxy settings from the environment and follows redirects. With http_proxy set and no_proxy unset, the call to the default localhost endpoint went to the proxy with the source code and the API key. A 302 answer sent the key to another host, and that host's reply was stored as a model answer.
 - **Files.** src/stdx/model.py, src/stdx/config.py, src/stdx/data/stdx.example.toml, docs/offline-setup.md, tests/test_other_paths.py
@@ -318,6 +339,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 35. Bound avoid-list regexes and survive files that cannot be parsed
 
+- **Status:** Partly done: `pattern_problem` refuses long patterns, nested repetition and repeated wildcards. Open: a time budget for each pattern, and carrying on past a file that cannot be parsed.
 - **Priority:** 2
 - **Why.** Avoid patterns run on every file with no time limit. A pattern with a nested quantifier passed its self-test and then hung on an ordinary line of the demo. One file can also stop a stage with a traceback: a deeply nested expression, a path that starts with @, a file name that is not UTF-8, a broken pyproject.toml or a dangling link.
 - **Files.** src/stdx/parse.py, src/stdx/avoid.py, src/stdx/lang_python.py, src/stdx/inventory.py, src/stdx/measure.py, tests/test_parse.py, tests/test_measure.py
@@ -327,6 +349,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 36. Fix Checkpoint B rendering and stop publishing example seeds
 
+- **Status:** Partly done: decisions are checked and a decided rule is restated. Open: a decisions template beside `B_review.md`, and using the packaged seeds only when the config asks for them.
 - **Priority:** 3
 - **Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py
@@ -345,6 +368,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 38. Make --dry-run, --limit and lenses do what they say
 
+- **Status:** Partly done: a dry run sends nothing in any stage. Open: stop after a round left partial by `--limit`, filter tally, draft and render by the configured lenses, and apply the reject-rate stop to single stages.
 - **Priority:** 3
 - **Why.** 'run-all --dry-run --from-stage observe-r1' sends avoid and draft calls and writes a standard. 'resume --limit N' carries on to later stages with a partial round. A lens dropped from the config still has its rules tallied and drafted, and its deviations listed. Single-stage commands skip the reject-rate stop, and docs/pilot.md runs observe-r1 that way.
 - **Files.** src/stdx/cli.py, src/stdx/tally.py, src/stdx/draft.py, src/stdx/render.py, docs/pilot.md, README.md, tests/test_pipeline.py
@@ -354,6 +378,7 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 39. Validate the config, make check thorough and show progress
 
+- **Status:** Partly done: the config is validated when it is loaded. Open: a thorough `stdx check` and progress lines during observe.
 - **Priority:** 3
 - **Why.** Unknown keys and wrong types are merged without a word, so a typo such as code_token changes nothing. Values such as retries = -1, a questions path that does not exist, or a majority threshold above the consensus threshold gut a run that still exits 0. 'stdx check' crashes when a required field is missing and does not see duplicate ids, dangling parents or deleted answer files. A long stage prints nothing until it ends.
 - **Files.** src/stdx/config.py, src/stdx/schema.py, src/stdx/cli.py, src/stdx/observe.py, tests/test_other_paths.py, tests/test_pipeline.py
@@ -399,9 +424,46 @@ of these items hold two or three related fixes. Split one into separate merge re
 
 ## 44. Test the prompts and measure model accuracy on every run
 
+- **Status:** Partly done: the mock reads the prompt, the audit sample covers NA, not-present and missing answers, and `tests/data/reviewed_answers.jsonl` holds hand-written cases. Open: probes on script-measured questions, and recorded answers from a real model.
 - **Priority:** 3
 - **Why.** With every prompt file replaced by filler text, 52 of 53 tests still pass: the mock reads structured data, not the prompt, and always gives the first option. The pilot gate of 27 right out of 30 lets a model that is 80% accurate pass at least one of the three settings about one time in three, and the audit sample never holds NA or starred answers. Python questions that scripts already measure could check the model at no extra call, and nothing does.
 - **Files.** src/stdx/plan.py, src/stdx/tally.py, src/stdx/render.py, src/stdx/cli.py, src/stdx/mock.py, docs/pilot.md, tests/test_pipeline.py, tests/test_parse.py, new tests/data/
 - **Do.** Ask the model the script-measured Python questions as probes, keep the answers out of the tally, and print for each repo how often model and script agree. Draw the audit sample by question, include NA and starred answers, add the question id and unit to each row, and read the verdict column back into run_report.md. Add recorded messy answers as fixtures: thinking text, prose around the lines, cut-off output and drifted formats. Make the mock build its observe answer from the prompt text alone, and say so in its docstring.
 - **Done when.** run_report.md shows a probe agreement rate, audit_sample.csv has rows for NA and starred answers, and the suite fails when observe_user.txt is replaced by filler.
 - **Labels:** pilot, statistics, tests
+
+## 45. Mask private key blocks and credentials in URLs
+
+- **Priority:** 2
+- **Why.** Masking works one line at a time. A private key block spans lines, so its body is sent to the model and can be quoted as an example. The password in a URL such as postgres://user:password@host is not masked either.
+- **Files.** src/stdx/util.py, src/stdx/prompts.py, tests/test_measure.py, tests/test_other_paths.py
+- **Do.** In unit_linemap find the lines between a BEGIN and an END PRIVATE KEY marker and show each as a masked line, so line numbers stay true. Add a pattern to redact_secrets for the password part of a URL. Keep the text shown to the model and the text the validator checks the same.
+- **Done when.** Tests show that no line of a key block reaches a prompt, that the URL password is masked in prompts and snippets, and that an anchor copied from a masked line is still accepted.
+- **Labels:** security
+
+## 46. Make conform skip the paths the standard was not built from
+
+- **Priority:** 3
+- **Why.** 'stdx conform' checks every .py file under the target repo. A repo with a virtual environment or vendored code gets thousands of findings from code the team did not write, and exclude_globs is ignored.
+- **Files.** src/stdx/policy.py, src/stdx/cli.py, tests/test_pipeline.py
+- **Do.** Pass the configured exclude_globs to conform and skip matching paths, and skip files whose first lines mark them as generated, as inventory does.
+- **Done when.** A test repo with a .venv directory holding a camelCase function reports no finding for it.
+- **Labels:** product, ci
+
+## 47. Write coding-agent rules an agent can follow
+
+- **Priority:** 4
+- **Why.** The generated AGENTS.md states each accepted rule as 'Observed: <question> - <option>', with escaped underscores, no example, no exceptions, no avoid list and no formatting or tooling facts. An owner has to edit dozens of JSON records by hand before anything is accepted. Item 42 asks for the machine-readable file; this item is about text an agent can act on.
+- **Files.** src/stdx/policy.py, src/stdx/cli.py, src/stdx/render.py, docs/file-contracts.md, tests/test_pipeline.py
+- **Do.** Start each candidate's statement from the drafted rule text, as an instruction. For each accepted rule write one real example with its repo, path and line, and its exceptions. Add the confirmed avoid items with their patterns, the measured indent and line length, and the tools found. Group by language. Add 'stdx policy accept RULE --owner NAME --why TEXT --strength must' and 'policy reject', so that nobody edits the JSON by hand. Do this after the pilot, when the rule text is known to be worth passing on.
+- **Done when.** The demo's generated AGENTS.md holds an imperative sentence and an example for each accepted rule and a list of avoided constructs, and a test accepts a rule through the command.
+- **Labels:** product, tooling
+
+## 48. Add the GitLab files the documents describe, or correct the documents
+
+- **Priority:** 3
+- **Why.** docs/offline-setup.md describes a .gitlab-ci.yml and issue and merge request templates under .gitlab/, and CONTRIBUTING.md asks for 'the template'. None of these files is in the repository. A GitHub Actions workflow now runs the three checks.
+- **Files.** docs/offline-setup.md, CONTRIBUTING.md, new .gitlab-ci.yml and .gitlab/ if GitLab is the target
+- **Do.** Decide where the project lives. For GitLab, add a .gitlab-ci.yml that runs the three checks from AGENTS.md and the two templates. Otherwise remove the GitLab steps from the documents.
+- **Done when.** Every file the documents name exists, or the documents no longer name it.
+- **Labels:** docs, ci

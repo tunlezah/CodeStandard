@@ -12,7 +12,8 @@ A|<unit>|<question id>|<option>|<line>|<anchor>
 
 - <option>: copied exactly from that question's list, or NA.
 - <line>: the number printed at the start of the line you point at.
-- <anchor>: a few characters copied exactly from that line. One name or keyword is enough.
+- <anchor>: three or more characters copied exactly from that line. Use a name or an expression from the code,
+  not a bare keyword such as def or return.
 - An option ending in * means the thing is missing. For those, and for NA, write - for <line> and <anchor>.
 
 Note line. Optional, at most {{max_notes}} per unit:
@@ -26,11 +27,11 @@ N|<unit>|<kind>|<line>|<what you saw>|<anchor>
   odd      = something that differs from the rest of the same unit
 - Describe. Do not praise or criticise. Write "wraps every network call in retry()" and not "good error handling".
 
-EXAMPLE
-A|U1|NAM-06|full_words|41|load_config
-A|U1|NAM-07|NA|-|-
-A|U2|NAM-06|heavily_abbreviated|12|cfg_mgr
-A|U2|NAM-08|not_marked*|-|-
+EXAMPLE (its question ids are made up; answer only the ids listed under QUESTIONS)
+A|U1|EX-01|full_words|41|load_config
+A|U1|EX-02|NA|-|-
+A|U2|EX-01|heavily_abbreviated|12|cfg_mgr
+A|U2|EX-03|not_marked*|-|-
 N|U2|odd|88|One camelCase function in a file that otherwise uses snake_case|readBlock
 
 {{closing}}

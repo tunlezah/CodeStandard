@@ -52,10 +52,33 @@ concurrency = 4
 - The configured HTTP endpoint is stored in the manifest, so embedded URL credentials and query parameters
   are rejected. Use HTTPS for a remote endpoint; an explicitly configured proxy can read traffic sent to an
   HTTP endpoint.
+- Redirects are refused: set `endpoint` to the address that answers directly. A redirect would send the
+  prompt and the key to a host you did not configure.
 - `concurrency` is the number of simultaneous requests. Keep it low on a shared gateway.
 - Run `stdx plan --dry-run` first: it prints the number of calls and an input-token estimate.
 - `--limit N` on `observe-r1` sends at most N calls, which is useful for spreading a run over quiet hours.
   `resume` continues where it stopped.
+
+### Server settings to check before the pilot
+
+`stdx` sends `model`, `messages`, `temperature` and `max_tokens`. Anything else your server needs goes in
+`[model.extra_body]`, a table merged into every request:
+
+```toml
+[model.extra_body]
+chat_template_kwargs = { enable_thinking = false }   # the key depends on your server
+```
+
+Check three things on the server, because each one changes answers without an error:
+
+- **Context length.** The server must be started with a context window at least as large as your biggest
+  call plus `max_output_tokens`. A server that truncates the prompt silently drops the questions at its end.
+- **Thinking mode.** Turn it off if you can. Thinking text spends the output budget, and a reasoning model
+  drafts answer-shaped lines while it thinks. `stdx` removes `<think>` and `<thinking>` blocks before it
+  parses an answer, including a block whose opening tag the server dropped, but it cannot give back the
+  tokens they used.
+- **Chat template.** The server, not `stdx`, wraps the two messages in the model's template. A template
+  applied twice, or a missing one, shows up as prose instead of answer lines.
 
 ## Using an agent CLI instead (`files` mode)
 
@@ -75,4 +98,17 @@ only after the complete response is ready; empty files remain pending. Treat eve
 `out/manifest.json` records the tool version, model name, seed, thresholds, exclusion rules, hashes of
 the question bank, prompts and seed list, and for each repo its source, commit, dirty flag and a hash
 over all in-scope file hashes. Two runs are comparable when their manifests match apart from the
-timestamp. A repo with uncommitted changes is flagged `dirty` and the run warns.
+timestamp. A repo whose files differ from its commit is flagged `dirty` and the run warns. `stdx` hashes
+the files itself for this, so a checkout that rewrites files (line-ending conversion, a content filter)
+also counts as dirty.
+
+## Repositories you did not write
+
+`stdx` only reads a repo, but it reads it with `git`, and a repo's own `.git/config` can name programs
+that git runs. Every git command `stdx` issues switches off the file system monitor, hooks and signature
+checks, and `git status` is never used because it runs the repo's content filters. A git failure stops the
+run with git's own message; for "dubious ownership", follow git's hint and add the path as a
+`safe.directory` in your own git config.
+
+Still, analyse a fresh clone that you made yourself, not a directory or an archive that someone handed
+you: cloning does not copy the sender's `.git/config`.

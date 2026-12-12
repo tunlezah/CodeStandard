@@ -1,12 +1,26 @@
 """Stage 1. Inventory: every candidate file in each repo, classified, hashed and marked in or out of scope."""
 
+import hashlib
+import os
 import re
 import subprocess
 import time
 import tomllib
 from pathlib import Path
 
-from .util import any_glob, est_tokens, log, now_iso, read_json, sha256_bytes, write_json
+from .util import (
+    MAX_BYTES,
+    any_glob,
+    est_tokens,
+    log,
+    now_iso,
+    read_json,
+    regular_files,
+    repo_file,
+    safe_read_text,
+    sha256_bytes,
+    write_json,
+)
 
 LANGS = {
     ".py": "python",
@@ -61,12 +75,62 @@ TOOL_FILES = {
 }
 PYPROJECT_TOOLS = ("black", "ruff", "isort", "mypy", "pylint", "flake8", "pytest", "bandit")
 CI_NAMES = (".gitlab-ci.yml", "Jenkinsfile", ".pre-commit-config.yaml")
-MAX_BYTES = 1_000_000
+# A repo's own .git/config can name programs that git runs: a file system monitor, hooks, a signature
+# checker. These settings switch each of them off for every git command stdx runs.
+GIT_SAFE = (
+    "-c", "core.fsmonitor=false",
+    "-c", "core.hooksPath=" + os.devnull,
+    "-c", "log.showSignature=false",
+    "--no-optional-locks",
+)
+GIT_TIMEOUT_S = 300
 
 
 def git(root, *args):
-    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True)
+    """Return the output of one read-only git command, run so that the repo's config cannot start a program."""
+    command = ["git", *GIT_SAFE, "-C", str(root), *args]
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, check=True, env=env, timeout=GIT_TIMEOUT_S)
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"git {args[0]} failed in {root}:\n{error.stderr.strip() or error}")
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"git {args[0]} in {root} did not finish in {GIT_TIMEOUT_S} seconds; check the repository")
     return done.stdout
+
+
+def _blob_id(data, digest_length):
+    """Return git's object id for file content, in the hash the repo uses."""
+    algorithm = "sha256" if digest_length == 64 else "sha1"
+    return hashlib.new(algorithm, b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def is_dirty(root):
+    """Return True when the files on disk differ from the commit at HEAD.
+
+    The content is hashed here and compared with 'git ls-tree'. 'git status' is not used: it runs
+    the clean filters named in the repo's own config. Files too large to be read as evidence are
+    not hashed.
+    """
+    tracked = {}
+    for record in git(root, "ls-tree", "-r", "-z", "HEAD").split("\0"):
+        if record:
+            (mode, kind, digest), path = record.split("\t", 1)[0].split(), record.split("\t", 1)[1]
+            tracked[path] = (mode, kind, digest)
+    if set(_list_paths(root)) != set(tracked):
+        return True
+    for path, (mode, kind, digest) in tracked.items():
+        full = Path(root) / path
+        if kind != "blob":
+            continue
+        if mode == "120000":
+            if not full.is_symlink() or _blob_id(os.readlink(full).encode(), len(digest)) != digest:
+                return True
+        elif full.is_symlink() or not full.is_file():
+            return True
+        elif full.stat().st_size <= MAX_BYTES and _blob_id(full.read_bytes(), len(digest)) != digest:
+            return True
+    return False
 
 
 def is_git(root):
@@ -98,7 +162,7 @@ def file_role(path, lang):
 def _list_paths(root):
     if is_git(root):
         return [p for p in git(root, "ls-files", "-z").split("\0") if p]
-    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file() and ".git" not in p.parts)
+    return regular_files(root)
 
 
 def _tooling(root, paths):
@@ -114,8 +178,8 @@ def _tooling(root, paths):
             found.setdefault(TOOL_FILES[name], rel)
         elif name == "pyproject.toml":
             try:
-                tools = tomllib.loads((root / rel).read_text(encoding="utf-8")).get("tool", {})
-            except (tomllib.TOMLDecodeError, OSError):
+                tools = tomllib.loads(safe_read_text(root, rel) or "").get("tool", {})
+            except tomllib.TOMLDecodeError:
                 tools = {}
             for tool in PYPROJECT_TOOLS:
                 if tool in tools:
@@ -123,10 +187,7 @@ def _tooling(root, paths):
     ci_files = [p for p in paths if p.rsplit("/", 1)[-1] in CI_NAMES or p.startswith(".github/workflows/")]
     ci_text = ""
     for rel in ci_files:
-        try:
-            ci_text += (root / rel).read_text(encoding="utf-8", errors="replace").lower()
-        except OSError:
-            pass
+        ci_text += (safe_read_text(root, rel) or "").lower()
     return [
         {"tool": tool, "config": rel, "level": "in_ci" if tool in ci_text else "configured"}
         for tool, rel in sorted(found.items())
@@ -146,6 +207,7 @@ def inventory_repo(cfg, repo):
         "generated_at": now_iso(),
         "files": [],
         "skipped_other": 0,
+        "skipped_links": 0,
     }
     changes, cutoff = {}, None
     if is_git(root):
@@ -157,19 +219,26 @@ def inventory_repo(cfg, repo):
                 "check out the pinned commit first"
             )
         info["commit"] = head
-        info["dirty"] = bool(git(root, "status", "--porcelain").strip())
+        info["dirty"] = is_dirty(root)
         if info["dirty"]:
-            log(f"warning: repo {repo['name']} has uncommitted changes; the run is not reproducible")
+            log(
+                f"warning: repo {repo['name']} differs from its commit (uncommitted changes, or files rewritten "
+                "on checkout such as line endings); the run is not reproducible"
+            )
         changes = last_changes(root)
         if cfg["recency_months"]:
             head_time = int(git(root, "log", "-1", "--format=%ct").strip())
             cutoff = head_time - int(cfg["recency_months"] * 30.44 * 86400)
+    elif repo.get("commit"):
+        raise SystemExit(f"repo {repo['name']}: a commit is pinned but {root} is not a git checkout")
     paths = _list_paths(root)
     info["tooling"], info["ci_files"] = _tooling(root, paths)
     for rel in sorted(paths):
-        full = root / rel
-        if full.is_symlink() or not full.is_file():
-            continue  # policy: symlinks and submodule links are not followed
+        full = repo_file(root, rel)
+        if full is None:
+            # policy: symbolic links and submodule links are never followed or read
+            info["skipped_links"] += (root / rel).is_symlink()
+            continue
         name = rel.rsplit("/", 1)[-1]
         ext = Path(name).suffix.lower()
         lang = LANGS.get(ext)
@@ -205,7 +274,9 @@ def inventory_repo(cfg, repo):
                 lines = text.splitlines()
                 entry["lines"], entry["tokens"] = len(lines), est_tokens(text)
                 head_text = "\n".join(lines[:5]).lower()
-                if any(mark in head_text for mark in GENERATED_MARKS):
+                if lines and lines[0].strip() == "version https://git-lfs.github.com/spec/v1":
+                    entry["status"] = "excluded:lfs"
+                elif any(mark in head_text for mark in GENERATED_MARKS):
                     entry["status"] = "excluded:generated"
                 elif lines and (max(map(len, lines)) > 2000 or len(text) / len(lines) > 300):
                     entry["status"] = "excluded:minified"
@@ -224,7 +295,11 @@ def run_inventory(ctx, only_repo=None):
         write_json(ctx.p(f"inventory/{repo['name']}.json"), info)
         in_scope = sum(1 for f in info["files"] if f["status"] == "in")
         summary[repo["name"]] = {"files": len(info["files"]), "in_scope": in_scope, "commit": info["commit"][:12]}
-        log(f"inventory {repo['name']}: {in_scope} of {len(info['files'])} files in scope at {info['commit'][:12]}")
+        links = f"; {info['skipped_links']} symbolic links not followed" if info["skipped_links"] else ""
+        log(
+            f"inventory {repo['name']}: {in_scope} of {len(info['files'])} files in scope at "
+            f"{info['commit'][:12]}{links}"
+        )
     return summary
 
 

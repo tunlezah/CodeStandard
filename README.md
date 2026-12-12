@@ -23,7 +23,7 @@ in `docs/pilot.md` before relying on model-read findings.
 From the project root:
 
 ```sh
-python3 -m unittest discover -s tests -t .          # 53 tests, about 3 seconds
+python3 -m unittest discover -s tests -t .          # a few seconds
 python3 bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
 less examples/demo/work/out/CODING_STANDARD.md
 ```
@@ -46,7 +46,9 @@ python3 bin/stdx --config stdx.toml approve B
 python3 bin/stdx --config stdx.toml resume      # drafts and renders the standard
 ```
 
-`resume` never repeats a finished model call. Outputs land in `<workdir>/out/`:
+`resume` never repeats a finished model call. A call is the same call only while its units, its questions' wording,
+the prompts and the model settings are unchanged; change any of them and it is asked again. Outputs land in
+`<workdir>/out/`:
 `CODING_STANDARD.md`, `deviations.csv`, `run_report.md`, `manifest.json`.
 
 ## Commands
@@ -63,6 +65,7 @@ python3 bin/stdx --config stdx.toml resume      # drafts and renders the standar
 | `run-all`, `resume` | Run every stage in order, stopping at checkpoints. |
 | `approve A\|B\|C` | Approve a checkpoint. |
 | `status` | Show what exists in the working directory. |
+| `reask CALL_ID` | Forget one stored model answer, so `resume` asks that call again. Never edit `obs/raw/` by hand. |
 | `check` | Validate working files against `src/stdx/schemas/` and cross-check ids. |
 | `audit-sample -n 30` | Write model answers with their code lines for hand-checking. |
 | `evaluate --fixtures FILE.jsonl` | Score reviewed raw-answer cases by language and question; no model call. |
@@ -76,7 +79,8 @@ Options, accepted before or after the command: `--config`, `--workdir`, `--repo`
 `--fail-on-rejects`, `--export-report DIR`, `--no-checkpoints`, `--from-stage`, `--verbose`.
 
 Exit codes: 0 done, 1 conformance findings, 3 reject rate above the stage stop, 4 `check` found problems,
-10 waiting at a checkpoint, 11 waiting for answers in `files` mode, 12 failed or unanswered model calls.
+10 waiting at a checkpoint, 11 waiting for answers in `files` mode, 12 too many asked questions left without a
+usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls count).
 
 ## Where things are
 
@@ -90,7 +94,7 @@ Exit codes: 0 done, 1 conformance findings, 3 reject rate above the stage stop, 
 | `tests/` | Unit and end-to-end tests. Standard library `unittest`. |
 | `examples/demo/` | Four tiny repos and a config for the mock run. |
 | `docs/` | Design, decisions, pilot, file contracts, offline setup, review response, backlog. |
-| `issues/issues.csv` | The backlog, ready for GitLab's issue import. |
+| `issues/issues.csv` | The open backlog items, ready for GitLab's issue import. |
 | `AGENTS.md` | Rules for coding agents and small models working on this repo. |
 
 ## What it does not do

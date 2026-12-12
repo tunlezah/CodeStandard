@@ -53,7 +53,7 @@ class StandingTest(unittest.TestCase):
 
 
 class FileViewTest(unittest.TestCase):
-    def test_positive_option_beats_absent_in_the_same_file(self):
+    def test_positive_option_beats_absent_and_absence_alone_is_no_evidence(self):
         answers = [
             {"repo": "a", "path": "f.py", "option": "present", "line": 3},
             {"repo": "a", "path": "f.py", "option": "absent", "line": 0},
@@ -61,7 +61,7 @@ class FileViewTest(unittest.TestCase):
         ]
         view = file_view(answers, absent=["absent"])
         self.assertEqual(list(view["a"]["f.py"]), ["present"])
-        self.assertEqual(list(view["a"]["g.py"]), ["absent"])
+        self.assertNotIn("g.py", view["a"])
 
 
 if __name__ == "__main__":

@@ -29,6 +29,10 @@
     "dirty": {
       "type": "boolean"
     },
+    "skipped_links": {
+      "type": "integer",
+      "minimum": 0
+    },
     "files": {
       "type": "array",
       "items": {

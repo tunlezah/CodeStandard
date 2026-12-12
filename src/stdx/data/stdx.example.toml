@@ -49,7 +49,8 @@ code_tokens = 30000                # code per call; calibrate with the pilot (do
 max_units = 6
 max_unit_tokens = 8000
 max_questions = 12
-max_output_tokens = 2000
+max_output_tokens = 3000           # room for max_units x max_questions answer lines plus notes
+reasoning_tokens = 0               # extra tokens the model spends thinking before it answers, if it does
 max_notes_per_unit = 5
 temperature = 0
 retries = 1
@@ -63,6 +64,7 @@ promote_min_files = 5
 promote_min_repos = 2
 rare_max_files = 3
 stage_stop_reject_rate = 0.10
+stage_stop_unanswered_share = 0.05 # stop when more than this share of asked questions has no usable answer
 stable_share = 0.90
 
 # DECIDE 4: who drives. http = this script calls the model. files = an agent CLI answers prompt files.
@@ -70,11 +72,17 @@ stable_share = 0.90
 mode = "http"                      # http | files | mock
 endpoint = "http://localhost:4000/v1"   # any OpenAI-compatible endpoint
 name = "your-model-id"
+context_tokens = 0                 # your model's context window in tokens; 0 = unknown, and then nothing is checked
 api_key_env = "STDX_API_KEY"       # name of the environment variable holding the key, if one is needed
 concurrency = 4
 timeout_s = 300
 
-[paths]
+# Optional: extra fields merged into every request, for server switches the script does not know about.
+# A reasoning model should have its thinking turned off here; docs/offline-setup.md lists what to check.
+# [model.extra_body]
+# chat_template_kwargs = { enable_thinking = false }
+
+[paths]                            # relative to this file; a path that does not exist is refused
 questions = ""                     # your edited copy of questions.csv; empty = the packaged bank
 prompts_dir = ""                   # your edited prompt templates; empty = the packaged ones
 avoid_seeds = ""                   # your banned-construct list; empty = the packaged examples

@@ -1,32 +1,47 @@
 """Prompt rendering. Units are shown with their real file line numbers so answers can cite them."""
 
+import re
 from pathlib import Path
-from html import escape
 
 from .config import LENS_NAMES
-from .util import fill, read_text, redact_secrets
+from .util import fill, read_text, redact_secrets, safe_read_text
 
+DATA_TAG = re.compile(r"<(/?)unit-data")
 _line_cache = {}
 
 
 def file_lines(ctx, repo, path):
-    """All lines of a repo file (or of the repo's outline), cached for the run."""
-    if path == "@outline":
-        source = ctx.p(f"plan/outline/{repo}.txt")
-    else:
-        source = Path(ctx.repo(repo)["path"]) / path
+    """All lines of a repo file (or of the repo's outline), cached for the run.
+
+    A path that may not be read, such as a symbolic link, has no lines.
+    """
+    outline = path == "@outline"
+    source = ctx.p(f"plan/outline/{repo}.txt") if outline else Path(ctx.repo(repo)["path"]) / path
     key = str(source)
     if key not in _line_cache:
-        _line_cache[key] = read_text(source).splitlines() if source.exists() else []
+        if outline:
+            text = read_text(source) if source.exists() else ""
+        else:
+            text = safe_read_text(ctx.repo(repo)["path"], path) or ""
+        _line_cache[key] = text.splitlines()
     return _line_cache[key]
 
 
+def shown_line(text):
+    """Return one source line as the model is shown it: credentials masked, the data tag made inert.
+
+    Nothing else is changed, so the model reads real code. Answers are checked against this same
+    text, so an anchor copied from the prompt is always found.
+    """
+    return DATA_TAG.sub(r"<\1unit_data", redact_secrets(text))
+
+
 def unit_linemap(ctx, unit):
-    """{line number: text} for exactly the lines the model is shown for this unit."""
+    """{line number: text} for exactly the lines the model is shown for this unit, as it is shown them."""
     lines = file_lines(ctx, unit["repo"], unit["path"])
     numbers = list(range(1, unit["header_end"] + 1)) if unit["header_end"] else []
     numbers += range(unit["start"], min(unit["end"], len(lines)) + 1)
-    return {n: lines[n - 1] for n in numbers if n <= len(lines)}
+    return {n: shown_line(lines[n - 1]) for n in numbers if n <= len(lines)}
 
 
 def render_units(ctx, units):
@@ -40,7 +55,7 @@ def render_units(ctx, units):
             f"=== UNIT {tag} | repo={unit['repo']} | path={unit['path']} | "
             f"lang={unit['lang']} | role={unit['role']} ==="
         )
-        body = "\n".join(f"{n}: {escape(redact_secrets(text))}" for n, text in linemap.items())
+        body = "\n".join(f"{n}: {text}" for n, text in linemap.items())
         blocks.append(f"<unit-data id=\"{tag}\">\n{head}\n{body}\n</unit-data>")
     return "\n".join(blocks), tags, linemaps
 

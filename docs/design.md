@@ -42,7 +42,7 @@ accepted policy records; advisory entries never block.
 4. **Scripts count; models never do.** Every number in the standard comes from `tally.py` or `measure.py`.
 5. **No line, no answer.** Each answer cites a line and an anchor copied from it. `parse.py` checks the anchor is there.
 6. **NA is a good answer.** It is the main guard against guessing.
-7. **Stay far below the window.** The default is 30k tokens of code per call.
+7. **Stay far below the window.** The default is 30k tokens of code per call. With `model.context_tokens` set, `plan` measures every assembled prompt and refuses a call that cannot fit with its answer; cluster batches and the outline are sized from the same budget.
 8. **One finding per line.** A malformed line costs one finding, not the whole call.
 9. **Stable prefix, question last.** System prompt and code come first, so a prefix cache can reuse them across lenses.
 10. **Observe, then judge.** Reading calls describe. Nothing is ranked until the tallies exist.
@@ -54,7 +54,10 @@ accepted policy records; advisory entries never block.
 Assigned per question and language in `tally.py`. One repo, one vote.
 
 - A repo **follows** an option when at least 70% of its files with evidence use it. A file showing two options gives each half a vote.
-- **Consensus**: at least 80% of repos follow the same option.
+- **Consensus**: at least 80% of repos follow the same option. Repos are counted per language: only production
+  repos with at least `min_files_per_repo` in-scope files in the language. A repo with no code in a language does
+  not lower that language's standings, and a language found in a single repo still yields rules, each flagged as
+  observed in only one repository.
 - **Majority**: more than half do. The rest are repo-level deviations.
 - **Split**: otherwise. It is an open decision, not a rule, until Checkpoint B settles it.
 - **Insufficient**: fewer than 10 files gave evidence.
@@ -116,6 +119,7 @@ person confirms it at Checkpoint B.
 | --- | --- | --- |
 | Few NA answers and many anchor rejects | The model reports the language's usual convention, not the file's. | Lower `max_questions`. Add a second NA line to the prompt example. |
 | Later units get fewer answers | Attention fades across a long input. | Lower `max_units`. The retry already halves the batch. |
+| Answers stop mid-list | The answer hit `max_output_tokens`. | The complete lines are kept and the rest is retried with half the units. Raise `max_output_tokens` or lower `max_units`. |
 | Formatter output reported as a team choice | A tool enforces the style. | Read section 4 of the standard; mapping linter rules to questions is on the backlog. |
 | Vendored or generated code in results | Exclusion globs are incomplete. | Fix at Checkpoint A. |
 | A "Not used" item is wrong | The pattern is too narrow. | Prefer seed patterns written by people. Confirm at Checkpoint B. |

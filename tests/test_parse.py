@@ -2,7 +2,17 @@
 
 import unittest
 
-from stdx.parse import find_anchor, parse_avoid_blocks, parse_cluster, parse_draft, parse_observe, pattern_problem
+from stdx.config import PACKAGE_DIR, load_questions
+from stdx.parse import (
+    anchor_place,
+    find_anchor,
+    parse_avoid_blocks,
+    parse_cluster,
+    parse_draft,
+    parse_observe,
+    pattern_problem,
+    strip_reasoning,
+)
 
 UNIT = {"unit_id": "u-1"}
 TAGS = {"U1": UNIT, "U2": {"unit_id": "u-2"}}
@@ -64,10 +74,51 @@ class ParseObserveTest(unittest.TestCase):
                 self.assertEqual([r["reason"] for r in rejects], [reason])
 
     def test_duplicates_are_dropped_and_two_styles_are_kept(self):
-        raw = "A|U1|NAM-06|full_words|41|load_config\n" * 2 + "A|U1|NAM-06|heavily_abbreviated|41|def"
+        raw = "A|U1|NAM-06|full_words|41|load_config\n" * 2 + "A|U1|NAM-06|heavily_abbreviated|41|(path)"
         answers, _, rejects, _ = observe(raw)
         self.assertEqual(rejects, [])
         self.assertEqual([a["option"] for a in answers], ["full_words", "heavily_abbreviated"])
+
+    def test_an_anchor_must_be_able_to_identify_the_line(self):
+        cases = {
+            "A|U1|NAM-06|full_words|41|e": "anchor too short",
+            "A|U1|NAM-06|full_words|41|-": "anchor too short",
+            "A|U1|NAM-06|full_words|41|(:)": "anchor has no letter or digit",
+            "A|U1|NAM-06|full_words|41|def": "anchor is only a keyword",
+            "A|U1|NAM-06|full_words|42|return": "anchor is only a keyword",
+            "N|U1|practice|41|Uses a config loader|def": "anchor is only a keyword",
+        }
+        for line, reason in cases.items():
+            with self.subTest(line=line):
+                answers, notes, rejects, _ = observe(line)
+                self.assertEqual((answers, notes), ([], []))
+                self.assertEqual(rejects[0]["reason"], reason)
+        self.assertIsNone(find_anchor({41: "def load_config(path):"}, 41, "def"))
+
+    def test_the_example_lines_in_the_prompt_are_refused_when_copied(self):
+        prompt = (PACKAGE_DIR / "prompts" / "observe_user.txt").read_text(encoding="utf-8")
+        example = [line for line in prompt.split("\nEXAMPLE", 1)[1].splitlines() if line[:2] in ("A|", "N|")]
+        self.assertEqual(len(example), 5)
+        bank = {q["id"]: q for q in load_questions([PACKAGE_DIR / "data" / "questions.csv"])}
+        # even a unit that really has the example's names on the example's lines does not make them answers
+        linemaps = {"U1": {41: "def load_config(path):"}, "U2": {12: "cfg_mgr = None", 88: "retries = 3"}}
+        answers, notes, rejects, _ = parse_observe("\n".join(example), TAGS, bank, linemaps)
+        self.assertEqual((answers, notes), ([], []))
+        self.assertEqual([r["reason"] for r in rejects], ["unknown question"] * 4 + ["anchor not on line"])
+
+    def test_anchor_place_tells_code_from_comments_and_strings(self):
+        line = '    secret = os.environ["SIGNING_KEY"]  # read from the environment'
+        code = '    secret = os.environ[             ]                             '
+        self.assertEqual(len(line), len(code))
+        self.assertEqual(anchor_place("os.environ", line, code), "code")
+        self.assertEqual(anchor_place("from the environment", line, code), "comment_or_string")
+        self.assertEqual(anchor_place("SIGNING_KEY", line, code), "comment_or_string")
+        # an anchor that covers code and a string is evidence from code
+        self.assertEqual(anchor_place('secret = os.environ["SIGNING_KEY"]', line, code), "code")
+        self.assertEqual(anchor_place("secret  =  os.environ", line, code), "code")
+        # a name that is in a comment and also in the code counts as code; text that is not there has no place
+        self.assertEqual(anchor_place("eval(", "x = eval(y)  # eval(z)", "x = eval(y)           "), "code")
+        self.assertEqual(anchor_place("[REDACTED]", line, code), "")
 
     def test_missing_lists_every_unanswered_pair(self):
         _, _, _, missing = observe("A|U1|NAM-06|full_words|41|load_config")
@@ -87,6 +138,33 @@ class ParseObserveTest(unittest.TestCase):
     def test_find_anchor_ignores_whitespace_differences(self):
         self.assertEqual(find_anchor({5: "x  =   1"}, 5, "x = 1"), 5)
         self.assertIsNone(find_anchor({5: "x = 1"}, 5, ""))
+
+
+class ReasoningTest(unittest.TestCase):
+    THOUGHTS = (
+        "<think>\nMaybe it is abbreviated.\nA|U1|NAM-06|heavily_abbreviated|41|load_config\n"
+        "C|G9|Drafted in thought|n1\nR|X|Draft|We draft.|See load_config.\nNo, the names are full words.\n</think>\n"
+    )
+
+    def test_answer_lines_inside_thinking_text_are_not_findings(self):
+        answer = "A|U1|NAM-06|full_words|41|load_config"
+        self.assertEqual(observe(self.THOUGHTS + answer), observe(answer))
+        groups = "C|G1|Wraps network calls in a retry helper|n1,n2"
+        self.assertEqual(parse_cluster(self.THOUGHTS + groups, ["n1", "n2"]), parse_cluster(groups, ["n1", "n2"]))
+        rule = "R|X|Spell names out|We write names in full.|See load_config."
+        items = {"X": ["def load_config(path):"]}
+        self.assertEqual(parse_draft(self.THOUGHTS + rule, items), parse_draft(rule, items))
+        block = "CANDIDATE: eval\nPATTERN: eval\\(\nEXAMPLE: eval(x)\n"
+        thought = "<thinking>\nCANDIDATE: exec\nPATTERN: exec\\(\nEXAMPLE: exec(x)\n</thinking>\n"
+        self.assertEqual(parse_avoid_blocks(thought + block), parse_avoid_blocks(block))
+
+    def test_a_dropped_opening_tag_and_a_cut_off_thought_are_handled(self):
+        answer = "A|U1|NAM-06|full_words|41|load_config"
+        no_opening = "It could be A|U1|NAM-06|heavily_abbreviated|41|load_config\n</think>\n" + answer
+        self.assertEqual(strip_reasoning(no_opening).strip(), answer)
+        cut_off = answer + "\n<think>\nA|U2|NAM-06|full_words|12|cfg_mgr"
+        self.assertEqual(strip_reasoning(cut_off).strip(), answer)
+        self.assertEqual(strip_reasoning(answer), answer)
 
 
 class ParseClusterTest(unittest.TestCase):

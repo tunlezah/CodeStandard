@@ -32,7 +32,8 @@ cross-checks the ids between files.
   checkpoints/<A|B|C>.approved   written by `stdx approve`
   calls/in, calls/out            prompt and answer files in `files` mode
   out/CODING_STANDARD.md
-  out/deviations.csv             rule, lang, level (repo or file), repo, path, line, observed, team_practice
+  out/deviations.csv             rule, lang, level (repo or file), repo, path, line, observed, team_practice;
+                                 written by `tally`, and again by `render` with Checkpoint B decisions applied
   out/run_report.md
   out/manifest.json              versions, hashes, thresholds, repos and commits for reproducibility
   out/audit_sample.csv           written by `stdx audit-sample`
@@ -47,6 +48,20 @@ run seed, but its accuracy is a reviewed sample estimate, not proof of policy co
 Inventory status includes `excluded:lfs` for Git LFS pointer files; the pointer text is not inspected as
 source evidence.
 
+Only regular files inside a repo are read. A symbolic link is never followed or read, whether it is a file,
+a directory or one part of a longer path, and neither is anything that is not a regular file. Each
+inventory counts the links it skipped in `skipped_links`, and Checkpoint A lists the repos that have any.
+
+A model answer about a Python unit carries `anchor_in`: `comment_or_string` when the anchor lies wholly
+inside a comment or a string, so the answer rests on what that text says, and `code` when any part of it
+is code. It is empty for other languages, for answers without a line, and when the anchor cannot be placed
+on the unmasked line. Each `tallies/tallies.json` entry counts the first kind in `comment_anchored_answers`.
+
+In each `tallies/tallies.json` entry, `production_repos` is the number of production repos that can vote
+on that language: those with at least `thresholds.min_files_per_repo` in-scope files in it (every production
+repo for the language `all`). Standings are shares of that number, so it can be smaller than the number of
+production repos in the run, and it is 0 when no repo has enough files.
+
 Rejected answer lines include `lang`, `qid`, and `unit_id` when the parser can resolve those fields, so
 reject counts can be grouped with the corresponding evidence and unanswered pairs.
 
@@ -54,6 +69,7 @@ reject counts can be grouped with the corresponding evidence and unanswered pair
 findings; a person records `accept`, `reject`, or `revise`, owner, rationale, applicability, path-glob
 exceptions with reasons, strength, and evidence provenance. Only accepted or revised entries appear in generated policy guidance.
 An `advisory` entry does not block; a `check` entry names one of the built-in conformance checks.
+`python_max_line_length` takes its limit from `"params": {"limit": N}` in the same `enforcement` object.
 `stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
 and `stdx conform --target-repo PATH` runs only explicit blocking checks.
 
@@ -75,6 +91,7 @@ Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTE
 | Check | Effect |
 | --- | --- |
 | Wrong field count, unknown unit, unknown question, unknown option | Line rejected. |
+| Anchor shorter than three characters, without a letter or digit, or only a keyword | Line rejected. |
 | Anchor not on the cited line | One line either side is accepted and corrected; otherwise rejected. |
 | Option marked `*` in the bank, or NA | No line or anchor needed. |
 | Note contains a judgement word (good, clean, messy...) | Note rejected. |
@@ -119,3 +136,14 @@ resolution = "keep rule and fix code"
 ```
 
 `checkpoints/B_review.md` lists every key that needs a decision.
+
+The file is checked whenever it is read, and a problem stops the stage with the file name and the key:
+
+- sections are `rules`, `avoid` and `declared`; their keys are the ones shown above;
+- a `rules` key must name a language and question of this run, and `winner` must be one of that question's
+  options;
+- a `declared` key must name a conflict listed in `B_review.md`, and `resolution` must be one of: keep rule
+  and fix code, update rule, restrict rule scope, mark as aspirational, remove rule, keep as exception.
+
+A question with a `winner` is restated for that option: the repos and files that follow it, the repos and
+files that deviate, and its example. `render` writes `out/deviations.csv` again with these decisions applied.

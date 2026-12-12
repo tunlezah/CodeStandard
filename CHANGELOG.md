@@ -2,6 +2,87 @@
 
 ## Unreleased
 
+- `anchor_in` is `comment_or_string` only when the anchor lies wholly inside a comment or a string. An anchor
+  that covered code and a string literal, such as `os.environ["KEY"]`, was marked as not being code.
+- The C measurer no longer reads a call after `return` or `else` as a function definition. The names of
+  functions a file calls were counted as that file's own naming style.
+- The HTTP client refuses redirects. A 302 from the endpoint used to be followed: the API key went to the other
+  host and its reply was stored as a model answer. A plain-http endpoint that is not this machine gets a warning.
+- Only regular files inside a repo are read. A symbolic link is never followed or read: not a linked file, not a
+  linked directory, not a link in the middle of a path. A requirements file linked to a file outside the repo
+  used to be read and quoted. Each inventory counts the links in `skipped_links` and Checkpoint A lists them.
+  `stdx conform` follows the same rule.
+- Evidence lines are masked where they are stored, so a credential in an example line no longer reaches
+  `tallies.json` or the draft prompt unmasked.
+- Git is run so that a repo's own `.git/config` cannot start a program: the file system monitor, hooks and
+  signature checks are switched off for every command, with a timeout. A dirty tree is found by hashing files
+  against `git ls-tree`, not with `git status`, which runs the repo's content filters. A git failure stops the
+  run with git's message instead of a traceback. Inventorying a planted repo used to run its programs.
+- `--dry-run` makes no model call in any stage. `run-all --dry-run --from-stage observe-r1` used to report the
+  pending observe calls and then send the cluster, avoid and draft calls and write a standard. A dry run now
+  stops at the first stage that would call the model.
+- `checkpoints/decisions.toml` is checked when it is read: unknown sections and keys, a rule key that names no
+  question of the run, a winner that is not an option of its question, and an unknown resolution all stop the
+  stage with the file name and the key. A winner that was not an option used to become a rule.
+- A question settled at Checkpoint B is restated for the chosen option: repos and files following it, deviations
+  and example. It used to show "0 of 3 repos" or keep the old winner's counts. `render` rewrites
+  `deviations.csv` with the decisions applied.
+- The config is checked when it is loaded. An unknown key is refused with the likely name (`call.code_token`:
+  did you mean `call.code_tokens`?), as are a value of the wrong kind, counts below their minimum, a majority
+  threshold above the consensus threshold, `max_unit_tokens` above `code_tokens`, and a file under `[paths]`
+  that does not exist. Typos used to be merged in and ignored. `[paths]` entries are relative to the config file.
+- Call ids and cache keys now cover each question's wording and options and the model settings (mode, name,
+  temperature, `max_output_tokens`, `extra_body`). Rewording a question or switching models used to reuse the
+  old answers without a word. Every existing call id changes, so a workdir from an earlier version is re-asked.
+- Working files are written to a temporary name and moved into place, so a stopped run leaves no half-written
+  file. The draft retry is asked afresh; it used to be served the answer that had just been refused.
+- `stdx reask CALL_ID` forgets one stored answer so that `resume` asks it again.
+- `model.context_tokens` sets the model's window and `call.reasoning_tokens` an allowance for thinking. With a
+  window set, `plan` builds and measures every observe prompt and stops with advice when one cannot fit together
+  with its answer; the same check runs before each cluster, avoid and draft call, and cluster batches and the
+  outline are sized from the same budget. Checkpoint A prints the largest call. Default 0: nothing is checked.
+- An observe answer cut off at `max_output_tokens` keeps its complete lines and the unanswered questions are
+  retried with half the units. It used to fail the call on every resume. The default `max_output_tokens` is
+  3000 (was 2000), enough for a full batch of answer lines and notes.
+- Thinking text is removed before any model answer is parsed: `<think>` and `<thinking>` blocks, text before a
+  closing tag whose opening tag is missing, and text after an opening tag that is never closed. Answer-shaped
+  lines a reasoning model drafted while thinking were accepted as findings in every stage.
+- `[model.extra_body]` is merged into every request, so an operator can send the server's switch for thinking
+  mode. `docs/offline-setup.md` lists the server settings to check: context length, thinking mode, chat template.
+- An anchor must be able to identify its line: three or more characters, a letter or digit among them, and not
+  a bare keyword. `A|U1|NAM-06|full_words|41|e` was accepted for `def ld_cfg(p):`. The observe prompt says so, and
+  its example uses question ids that are not in the bank, so a copied example line is refused. Prompt change:
+  expect new reject reasons `anchor too short` and `anchor is only a keyword`; every call id changes.
+- Python answers record `anchor_in` (`code` or `comment_or_string`), and each tally entry counts the answers that
+  rest only on a comment or a string in `comment_anchored_answers`.
+- The avoid stage no longer asks the model to propose constructs for a language with no settled practice and
+  no declared rule. The prompt says to judge only from those lists, so with both empty any answer was a guess.
+- Questions promoted from notes count the files they were asked about. The count looked at round 1 only, so it
+  was always 0 ("3 of 0 asked files") and `min_evidence_share` never applied to them: a practice seen in a
+  handful of files could be stated as a rule. A promoted practice now needs the same share of evidence as
+  any other question.
+- Architecture questions can reach a standing again. Each repo has one outline, but a repo needed three files
+  before its vote counted, so every `ARC` question was `insufficient` whatever the answers were.
+- Standings are counted over the production repos that contain the language (at least `min_files_per_repo`
+  in-scope files), not over every production repo in the run. A C-only repo used to cap every Python rule at
+  `majority`, and a language found in one repo was always `insufficient`; such a language now yields rules
+  flagged as observed in only one repository. `production_repos` in a tally entry holds the per-language count.
+- A run no longer stops for good at the first unanswered question. `thresholds.stage_stop_unanswered_share`
+  (default 0.05) sets the share of asked question/unit pairs that may lack a usable answer, failed calls
+  included. Above it the stage exits 12; below it the run goes on and reports the count. Set it to 0 for the
+  old behaviour.
+- Credential masking in prompts and snippets covers literal values only: a quoted value or a token-like word
+  given to a name such as `password` or `token`. It used to mask whatever followed such a name, so
+  `secret = os.environ["KEY"]` and `token: str` reached the model as `[REDACTED]` and the evidence was lost.
+- The mock model builds its observe answers from the prompt text alone. It used to be handed the parsed lines and
+  questions, so a prompt the validator disagreed with still passed every test.
+- Prompts show source lines as written. They were HTML-escaped (`out-&gt;len`, `&quot;text&quot;`) while answers were
+  checked against the unescaped line, so a correct answer with an anchor copied from the prompt was refused. Answers
+  are now checked against exactly the text shown. Only credentials are masked and a literal data tag is made inert.
+  Expect fewer `anchor not on line` rejects on code with operators and strings; rerun the pilot calls to compare.
+- Restored `lang_c.py` and the current `inventory.py` and `parse.py`, which the last upload left out, and stopped
+  tracking compiled files. Added the reviewed-answer fixture `tests/data/reviewed_answers.jsonl` and tests for the
+  C measurer, owner policy, conformance, `stdx evaluate` and `stdx seed-compare`.
 - Pilot audits now sample ordinary, `NA`, not-present, and unanswered model responses with question and
   unit identifiers. Human verdicts are summarized by language and question in the run report.
 - Repository prompt data is escaped and common credential values are redacted; HTTP proxy use now requires

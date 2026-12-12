@@ -14,7 +14,7 @@ from . import __version__
 from .avoid import decided_avoid
 from .config import LENS_NAMES
 from .inventory import in_scope, load_inventories
-from .tally import decided_tallies, load_decisions, rule_items
+from .tally import decided_tallies, deviation_rows, load_decisions, rule_items, write_deviations
 from .util import (
     md_cell,
     md_text,
@@ -66,9 +66,10 @@ def code_fence(text):
 
 def _standing_line(lang, entry, stable_share):
     where = "all repos" if lang == "all" else lang
+    voters = "production repos" if lang == "all" else f"production repos with {lang} code"
     source = SOURCE_TEXT.get(tuple(entry["sources"]), "from mixed sources")
     text = (
-        f"{where}: {entry['standing']}, {entry['repos_following']} of {entry['production_repos']} production repos "
+        f"{where}: {entry['standing']}, {entry['repos_following']} of {entry['production_repos']} {voters} "
         f"follow it ({entry['repos_with_evidence']} supplied evidence); {entry['files_following']} of "
         f"{count(entry['files_with_evidence'], 'file')} with evidence ({source})."
     )
@@ -168,9 +169,10 @@ def render_standard(ctx):
         "## How to read this",
         "",
         f"- A repo **follows** a practice when at least {pct(th['repo_follows'])} of its files with evidence use it.",
-        f"- **Consensus**: at least {pct(th['consensus_repos'])} of all production repos follow the practice. "
-        "A repo needs the configured minimum evidence to vote; a missing vote does not count as support. "
-        "One repo, one vote.",
+        f"- **Consensus**: at least {pct(th['consensus_repos'])} of the production repos with code in that "
+        f"language follow the practice. A repo counts for a language when it has at least "
+        f"{th['min_files_per_repo']} in-scope files in it. A repo needs the configured minimum evidence to vote; "
+        "a missing vote does not count as support. One repo, one vote.",
         f"- **Majority**: more than {pct(th['majority_repos'])} of repos follow it; "
         "the others are listed as deviations.",
         "- **Open decision**: repos are split; no rule is stated.",
@@ -589,6 +591,8 @@ def write_report(ctx, manifest):
 
 
 def run_render(ctx, config_path=None):
+    # deviations.csv is written again here so that it follows the Checkpoint B decisions
+    write_deviations(ctx, deviation_rows(ctx, decided_tallies(ctx)))
     summary = render_standard(ctx)
     write_report(ctx, write_manifest(ctx, config_path))
     return summary
