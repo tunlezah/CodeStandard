@@ -2844,6 +2844,30 @@ class CppScanTest(unittest.TestCase):
         self.assertEqual([t["name"] for t in found["types"]][3:], ["Shared", "Pool", "Shard"])
         self.assertEqual([name for name, _, _ in found["types"][4]["fields"]], ["shards_"])
 
+    def test_the_arguments_of_a_standard_template_may_hold_conditions(self):
+        text = (
+            "template <typename F>\n"
+            "auto Make(std::enable_if_t<!Traits<F>::value &&\n"
+            "                               !Traits<ResultOf<F()>>::is_poll() &&\n"
+            "                               !std::is_same_v<ResultOf<F()>, void>,\n"
+            "                           Token>,\n"
+            "          F&& f) {\n"
+            "  return f;\n"
+            "}\n"
+            "bool Inside(int i, int j, int a, int b) {\n"
+            "  bool inside = i < std::max(a, b) && j > 0;\n"
+            "  return inside;\n"
+            "}\n"
+        )
+        found = lang_cfamily.scan(text, "cpp")
+        # the first parameter has a type and no name; 'i < std::max(a, b) && j > 0' compares
+        self.assertEqual([(f["name"], [p for p, _ in f["params"]]) for f in found["functions"]],
+                         [("Make", ["f"]), ("Inside", ["i", "j", "a", "b"])])
+        self.assertEqual(found["functions"][1]["locals"], [("inside", 10)])
+        start = text.index("  bool inside")
+        compared = [tok[0] for tok in found["toks"] if start <= tok[1] < text.index("\n", start)]
+        self.assertEqual((compared.count("<"), compared.count("‹")), (1, 0))
+
     def test_a_macro_after_a_type_alone_is_still_the_name(self):
         text = (
             "static const size_t MAX_SIZE = 4;\nstruct stat STAT_BUF;\nvoid run(PyObject UNUSED(args));\n"

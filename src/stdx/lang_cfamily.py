@@ -121,7 +121,8 @@ def template_angles(toks, forward):
     conditions, or a '<' that cannot open), with groups in round and square brackets read over
     whole. What follows the '>' must be able to follow a type or a template's name. Anything else,
     as in 'i < n;', is a comparison. A template's own parameter list, 'template <...>', and the
-    arguments of a specialisation, 'struct hash<...>', may hold assignments and conditions. A '&&'
+    arguments of a specialisation, 'struct hash<...>', may hold assignments and conditions, and the
+    arguments of a template of the standard library, 'std::enable_if_t<...>', conditions. A '&&'
     after a template's arguments or a qualified name, as in 'is_same<T, U>::value && ...', joins two
     conditions inside them, and so does one after a value made in them, 'is_enum<T>{} && ...'.
     """
@@ -133,6 +134,8 @@ def template_angles(toks, forward):
         stack, found, position, close = [index], {}, index + 1, None
         specialises = index > 1 and toks[index - 2][0] in ("struct", "class", "union")
         parameters = toks[index - 1][0] == "template" or specialises
+        # 'x < std::max(a, b)' compares, but no '<' after 'std::name' can
+        conditions = parameters or (index > 2 and toks[index - 2][0] == "::" and toks[index - 3][0] == "std")
         while position < count:
             token = toks[position][0]
             if token in ("(", "["):
@@ -151,13 +154,13 @@ def template_angles(toks, forward):
                 if not stack:
                     close = position
                     break
-            elif token == "|" and not parameters and position + 1 < count and toks[position + 1][0] == "|":
+            elif token == "|" and not conditions and position + 1 < count and toks[position + 1][0] == "|":
                 if not (toks[position - 1][0] == ">" or toks[position - 2][0] == "::"):
                     break  # || between two conditions; 'flags::a | flags::b' is one value
                 position += 1
             elif token in TEMPLATE_STOPS or (token == "=" and not parameters):
                 break
-            elif token == "&" and position + 2 < count and toks[position + 1][0] == "&" and not parameters:
+            elif token == "&" and position + 2 < count and toks[position + 1][0] == "&" and not conditions:
                 joins = toks[position - 1][0] in (">", "}") or toks[position - 2][0] == "::"
                 if toks[position + 2][0] not in (",", ">", "...", ")") and not joins:
                     break  # && between two conditions
