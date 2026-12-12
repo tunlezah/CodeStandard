@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A Rust test module written inside a source file (`#[cfg(test)] mod tests`) becomes units of its own with the
+  role `test`. The questions about tests are asked of it, and the questions about source code are asked of the
+  rest of the file without it; before, the test code was read as source code and the test questions were never
+  asked. On the test corpus that is 32 test modules in the sample that no test question had reached.
 - A large Rust file is cut into units at its items, each chunk starting at an item's documentation comment or
   first attribute, with the file's `use` declarations, external modules and crate attributes shown again above
   every later chunk. An `impl`, trait or module too large for one chunk is cut at the items inside it. On the

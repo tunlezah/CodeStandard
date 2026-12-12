@@ -757,6 +757,30 @@ def plain_file_name(path):
     return path
 
 
+def comment_top(lines, code, line):
+    """Return the first line of the comment block that sits directly above an item's first line."""
+    while line > 1 and lines[line - 2].strip() and not code[line - 2].strip():
+        line -= 1
+    return line
+
+
+def module_spans(found, lines, code):
+    """Return the (first line, last line) of each test module at the top level of a file, comment included."""
+    tops = set(found["starts"])
+    spans = [(first, last) for first, last in found["test_spans"] if first in tops]
+    modules = {m["end"] for m in found["mods"] if m["test"] and m["inline"]}
+    return [(comment_top(lines, code, first), last) for first, last in spans if last in modules]
+
+
+def test_spans(text):
+    """Return the (first line, last line) spans of the test modules written inside a source file.
+
+    Only a #[cfg(test)] module at the top level of the file counts. A lone #[test] function among
+    other code stays with that code: cutting it out would leave a unit of a few lines.
+    """
+    return module_spans(scan(text), text.splitlines(), code_lines(text, "rust"))
+
+
 def chunk(text, max_tokens):
     """Split a large Rust file at its items.
 
@@ -764,21 +788,17 @@ def chunk(text, max_tokens):
     attributes that open the file, capped at 60 lines; it is shown again above every later chunk.
     A chunk starts at an item's documentation comment or first attribute. An impl, trait or module
     too large for one chunk is cut at the items inside it, so a chunk never starts inside a function
-    unless one function is larger than a chunk.
+    unless one function is larger than a chunk. A test module never shares a chunk with other code.
     """
     found, lines, code = scan(text), text.splitlines(), code_lines(text, "rust")
-
-    def with_comment(line):
-        """Return the first line of the comment block that sits directly above an item's first line."""
-        while line > 1 and lines[line - 2].strip() and not code[line - 2].strip():
-            line -= 1
-        return line
-
     header_end = min(found["header_end"], 60)
-    tops = sorted({with_comment(line) for line in found["starts"]})
-    cuts = set(tops)
+    tops = sorted({comment_top(lines, code, line) for line in found["starts"]})
+    cuts, hard = set(tops), set()
     for index, first in enumerate(tops):
         last = tops[index + 1] - 1 if index + 1 < len(tops) else len(lines)
         if sum(est_tokens(row) for row in lines[first - 1 : last]) > max_tokens:
-            cuts.update(with_comment(line) for line in found["inner_starts"] if first < line <= last)
-    return header_end, chunk_at(lines, header_end, sorted(cuts), max_tokens)
+            cuts.update(comment_top(lines, code, line) for line in found["inner_starts"] if first < line <= last)
+    for first, last in module_spans(found, lines, code):
+        hard.add(first)
+        hard.update(top for top in tops if top > last)
+    return header_end, chunk_at(lines, header_end, sorted(cuts), max_tokens, hard)

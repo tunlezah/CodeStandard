@@ -106,6 +106,11 @@ and avoid-pattern hits in them are counted separately.
 
 A question marked `source=script` in the bank goes to the model for any language without a measurer.
 
+Rust keeps unit tests inside the source file, in a `#[cfg(test)]` module. The plan cuts such a module
+out as units of its own with the role `test`: the questions about tests are asked of it, and the
+questions about source code are asked of the rest of the file without it. A file gives up to
+`max_chunks_per_file` units of each kind.
+
 Some questions have no answer in some languages, because the language leaves no choice: Go code cannot
 omit its types, keep its tests in another tree or mark a name private with an underscore. Each language
 reader lists these as `DECIDED`, with the reason. Such a question is not asked of the model, gets no

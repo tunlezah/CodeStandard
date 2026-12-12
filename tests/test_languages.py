@@ -1174,6 +1174,61 @@ class RustChunkTest(Tmp):
         self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
 
 
+INNER_TESTS_RS = """use std::fmt;
+
+/// Adds.
+pub fn add(a: u32, b: u32) -> u32 {
+    a + b
+}
+
+// Tests for add.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds() {
+        assert_eq!(add(1, 2), 3);
+    }
+}
+"""
+
+
+class RustInnerTestsTest(Tmp):
+    def test_a_test_module_at_the_top_of_a_file_is_found_with_its_comment(self):
+        self.assertEqual(lang_rust.test_spans(INNER_TESTS_RS), [(8, 17)])
+        # a lone test function stays with the code around it, and so does a test module inside another module
+        self.assertEqual(lang_rust.test_spans("fn a() {}\n\n#[test]\nfn checks() {}\n"), [])
+        nested = "mod outer {\n    #[cfg(test)]\n    mod tests {\n        #[test]\n        fn t() {}\n    }\n}\n"
+        self.assertEqual(lang_rust.test_spans(nested), [])
+
+    def test_a_test_module_never_shares_a_chunk_with_other_code(self):
+        self.assertEqual(lang_rust.chunk(INNER_TESTS_RS, 10_000), (1, [(2, 7), (8, 17)]))
+        after = INNER_TESTS_RS + "\npub fn later() {}\n"
+        self.assertEqual(lang_rust.chunk(after, 10_000), (1, [(2, 7), (8, 18), (19, 19)]))
+
+    def test_the_test_questions_are_asked_of_a_test_module_inside_a_source_file(self):
+        files = {"src/add.rs": INNER_TESTS_RS, "src/plain.rs": "pub fn run() -> u32 {\n    1\n}\n"}
+        config = self.write_repo(files)
+        self.assertEqual(main(["--config", config, "run-all", "--no-checkpoints"]), 0)
+        work = self.tmp / "stdx-work"
+        units = {(u["path"], u["start"], u["end"]): u for u in read_jsonl(work / "plan" / "units.jsonl")}
+        self.assertEqual(units[("src/add.rs", 2, 7)]["role"], "src")
+        self.assertEqual(units[("src/add.rs", 8, 17)]["role"], "test")
+        self.assertEqual(units[("src/add.rs", 8, 17)]["header_end"], 1)  # the file's use lines are shown above it
+        self.assertEqual(units[("src/plain.rs", 1, 3)]["role"], "src")  # a file without tests is one unit, as before
+        test_unit = units[("src/add.rs", 8, 17)]["unit_id"]
+        calls = read_jsonl(work / "plan" / "calls.jsonl")
+        about_tests = [call for call in calls if "TST-02" in call["qids"]]
+        self.assertTrue(about_tests)
+        self.assertTrue(all(call["units"] == [test_unit] for call in about_tests))
+        about_source = [call for call in calls if "STR-01" in call["qids"]]
+        self.assertTrue(about_source and all(test_unit not in call["units"] for call in about_source))
+        answers = [a for a in read_jsonl(work / "obs" / "answers.jsonl") if a["unit_id"] == test_unit]
+        self.assertTrue(answers and all(a["role"] == "test" and a["path"] == "src/add.rs" for a in answers))
+        self.assertEqual(read_jsonl(work / "obs" / "rejects.jsonl"), [])
+
+
 class CommentsTest(unittest.TestCase):
     def test_comments_come_with_their_lines(self):
         text = "int a;\n/** Adds.\n *  Twice. */\nint add(int x); // tail\n"

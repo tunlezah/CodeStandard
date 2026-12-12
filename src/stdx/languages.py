@@ -61,6 +61,19 @@ def chunk(lang, text, max_tokens):
     return chunk_python(text, max_tokens) if lang == "python" else None
 
 
+def has_inner_tests(lang):
+    """True for a language whose tests can be written inside a source file, as in a Rust test module."""
+    return hasattr(READERS.get(lang), "test_spans")
+
+
+def test_spans(lang, text):
+    """Return the (first line, last line) spans of the test modules inside one source file.
+
+    Empty for a language that keeps its tests in files of their own.
+    """
+    return READERS[lang].test_spans(text) if has_inner_tests(lang) else []
+
+
 def import_graph(lang, root, file_imports):
     """Resolve the imports between a repo's own files or packages in one language.
 

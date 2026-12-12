@@ -10,7 +10,8 @@ cross-checks the ids between files.
   metrics/<repo>.json            measured formatting facts and the Python import graph
   metrics/<repo>.answers.jsonl   script answers, same row shape as obs/answers.jsonl
   plan/outline/<repo>.txt        the outline unit: directories, import graph, symbols, imports
-  plan/units.jsonl               one row per unit (a file, or a chunk of a large file)
+  plan/units.jsonl               one row per unit (a file, or a chunk of a large file); a unit's role is its
+                                 file's, or `test` for a test module written inside a source file
   plan/calls.jsonl               one row per model call: id, round, lens, unit ids, question ids, parent
   obs/raw/<call_id>.txt          model output exactly as returned; never edited
   obs/answers.jsonl              accepted A lines

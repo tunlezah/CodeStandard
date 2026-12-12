@@ -61,20 +61,21 @@ def coverage(qid, items, covered, options=("all_or_nearly_all", "some", "none"))
     return [(qid, options[0] if share >= 0.9 else options[1], covered[0][0], covered[0][1])]
 
 
-def chunk_at(lines, header_end, starts, max_tokens):
+def chunk_at(lines, header_end, starts, max_tokens, hard=()):
     """Split a large file into (first line, last line) spans that begin at declarations.
 
     starts are the lines on which declarations begin, documentation included. Lines up to
     header_end are the file's header and are shown again above every later chunk. Declarations are
     packed into a chunk until it would pass max_tokens; one that is larger on its own is cut into
-    plain line windows.
+    plain line windows. A chunk always ends before a line in hard, whatever room is left in it:
+    that keeps code of two kinds, such as a test module and the code it tests, in separate chunks.
     """
     cuts = sorted({line for line in starts if line > header_end + 1})
     spans, start, used = [], header_end + 1, 0
     for index, cut in enumerate([header_end + 1] + cuts):
         end = cuts[index] - 1 if index < len(cuts) else len(lines)
         cost = sum(est_tokens(line) for line in lines[cut - 1 : end])
-        if used and used + cost > max_tokens:
+        if used and (used + cost > max_tokens or cut in hard):
             spans.append((start, cut - 1))
             start, used = cut, 0
         used += cost
