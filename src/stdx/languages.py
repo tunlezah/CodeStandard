@@ -6,7 +6,7 @@ from .lang_python import import_graph as python_import_graph
 from .lexing import TOKENS, code_lines
 
 # languages read by a module with the full set of functions: measure, MEASURED and DECIDED
-READERS = {"c": lang_c, "go": lang_go, "rust": lang_rust}
+READERS = {"c": lang_c, "cpp": lang_cpp, "go": lang_go, "rust": lang_rust}
 
 
 def masked_lines(lang, text):
@@ -25,7 +25,7 @@ def measured(lang):
     """Return the ids of the questions a script answers for this language."""
     if lang in READERS:
         return READERS[lang].MEASURED
-    return PYTHON_MEASURED if lang == "python" else lang_cpp.MEASURED if lang == "cpp" else set()
+    return PYTHON_MEASURED if lang == "python" else set()
 
 
 def decided(lang):
@@ -58,7 +58,7 @@ def measure(lang, text, path="", context=None):
         return READERS[lang].measure(text, path)
     if lang == "python":
         return measure_python(text)
-    return lang_cpp.measure_names(text) if lang == "cpp" else False
+    return False
 
 
 def plain_file_name(lang, path):
@@ -110,4 +110,4 @@ def repo_answers(lang, root, paths):
     """
     if lang in READERS and hasattr(READERS[lang], "repo_answers"):
         return READERS[lang].repo_answers(root, paths)
-    return lang_cpp.repo_answers(root, paths) if lang == "cpp" else []
+    return []

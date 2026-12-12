@@ -6,7 +6,7 @@ NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;ot
 NAM-05,NAM,any,script,,Which case do file names use?,snake_case;kebab-case;PascalCase;camelCase;other
 NAM-06,NAM,src,model,,How much are identifiers abbreviated?,full_words;common_abbreviations_only;heavily_abbreviated
 NAM-07,NAM,src,script,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
-NAM-08,NAM,src,model,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
+NAM-08,NAM,src,script,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
 NAM-09,NAM,src,model,,Do names carry units or types?,units_in_name;type_in_name;neither*
 NAM-10,NAM,test,model,,What pattern do test names follow?,test_thing_condition;should_sentence;describe_it;other
 DOC-01,DOC,src,script,,How many public functions have a doc comment?,all_or_nearly_all;some;none*

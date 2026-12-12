@@ -260,27 +260,36 @@ def declaration_top(lines, code, line):
     return line
 
 
-def chunk(text, max_tokens):
-    """Split a large C file at its top-level declarations. Returns (header_end, spans), or None for a
-    file in which a bracket has no partner; the caller then cuts it by line count.
+def chunk(text, max_tokens, lang="c"):
+    """Split a large C or C++ file at its top-level declarations. Returns (header_end, spans), or None for
+    a file in which a bracket has no partner; the caller then cuts it by line count.
 
     The header runs to the last #include above the first function body, capped at 60 lines; it is shown
     again above every later chunk. A chunk starts at a declaration, or at the macro call that leads one,
     together with the comment and the #if directly above it. It never starts inside a function unless
-    one function is larger than a chunk.
+    one function is larger than a chunk. In C++ a namespace is not a declaration of its own: the
+    declarations in it are, as they are in a file.
     """
-    found = scan(text, "c")
+    found = scan(text, lang)
     if not found["balanced"]:
         return None
-    lines, code = text.splitlines(), code_lines(text, "c")
+    lines, code = text.splitlines(), code_lines(text, lang)
     first_body = min((f["line"] for f in found["functions"] if f["body"]), default=len(lines) + 1)
     header_end = min(max((i["line"] for i in found["includes"] if i["line"] < first_body), default=0), 60)
     starts = [declaration_top(lines, code, line) for line in found["starts"]]
     return header_end, chunk_at(lines, header_end, starts, max_tokens)
 
 
-def module_names(paths):
-    """Return {file: module name} for a repo's C files.
+def module_name(source, header):
+    """Return the name of the module a source file and its header make: src/store.[ch] in C,
+    src/store.{cc,h} in C++."""
+    base, _, ending = source.rpartition(".")
+    written = header.rpartition(".")[2]
+    return f"{base}.[ch]" if (ending, written) == ("c", "h") else f"{base}.{{{ending},{written}}}"
+
+
+def module_names(paths, sources=("c",), headers=("h",)):
+    """Return {file: module name} for a repo's C files, or its C++ files with the endings C++ gives.
 
     A .c file and the .h file of the same name are one module, named src/store.[ch] after the .c
     file: when the two stand in one directory, or when the repo has no other .c or .h file of that
@@ -291,20 +300,25 @@ def module_names(paths):
     names, stems = {path: path for path in paths}, {}
     for path in paths:
         base, _, ending = path.rpartition(".")
-        if ending in ("c", "h"):
-            stems.setdefault(base.rpartition("/")[2], {}).setdefault(ending, []).append(path)
+        if ending in sources + headers:
+            kind = "source" if ending in sources else "header"
+            stems.setdefault(base.rpartition("/")[2], {}).setdefault(kind, []).append(path)
     for kinds in stems.values():
-        sources, headers = kinds.get("c", []), kinds.get("h", [])
-        pairs = [(source, source[:-1] + "h") for source in sources if source[:-1] + "h" in headers]
-        if not pairs and len(sources) == len(headers) == 1:
-            pairs = [(sources[0], headers[0])]
+        found, written = kinds.get("source", []), kinds.get("header", [])
+        pairs = [(source, header) for source in found for header in written
+                 if source.rpartition(".")[0] == header.rpartition(".")[0]]
+        if not pairs and len(found) == len(written) == 1:
+            pairs = [(found[0], written[0])]
         for source, header in pairs:
-            names[source] = names[header] = source[:-1] + "[ch]"
+            names[source] = names[header] = module_name(source, header)
     for path in paths:
-        base = path[:-2] if path.endswith(".h") and names[path] == path else ""
-        owner = next((base[: -len(end)] + ".c" for end in PRIVATE_HEADERS if base.endswith(end)), None)
-        if owner in names:
-            names[path] = owner[:-1] + "[ch]"
+        base, _, ending = path.rpartition(".")
+        if ending not in headers or names[path] != path:
+            continue
+        owners = [f"{base[: -len(end)]}.{kind}" for end in PRIVATE_HEADERS if base.endswith(end) for kind in sources]
+        owner = next((name for name in owners if name in names), None)
+        if owner:
+            names[path] = module_name(owner, f"{owner.rpartition('.')[0]}.{ending}")
     return names
 
 

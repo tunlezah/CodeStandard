@@ -6,8 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from stdx.inventory import file_role
-from stdx import lang_c
-from stdx.lang_cpp import measure_names
+from stdx import lang_c, lang_cpp
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
 from stdx.util import glob_match, name_case, redact_secrets, window_chunks, write_text
@@ -197,10 +196,11 @@ class CTest(unittest.TestCase):
         self.assertEqual(self.options(source, "NAM-01"), {"camelCase"})
         self.assertEqual(self.options(source, "NAM-03"), {"PascalCase"})
 
-    def test_cpp_names_are_still_read_by_pattern(self):
-        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
-        found = {(qid, option) for qid, option, _, _ in measure_names(source)["answers"]}
-        self.assertEqual(found, {("NAM-01", "camelCase"), ("NAM-03", "PascalCase")})
+    def test_cpp_names_are_read_from_the_declarations(self):
+        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    int scaledValue = rawValue;\n    return scaledValue;\n}\n"
+        answers = lang_cpp.measure(source, "reader.cc")["answers"]
+        found = {(qid, option) for qid, option, _, _ in answers if qid.startswith("NAM")}
+        self.assertEqual(found, {("NAM-01", "camelCase"), ("NAM-02", "camelCase"), ("NAM-03", "PascalCase")})
 
     def test_mixed_styles_are_both_reported(self):
         source = "int read_sensor(void)\n{\n    return 0;\n}\nint readSensor(void)\n{\n    return 0;\n}\n"
