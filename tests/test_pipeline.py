@@ -3,10 +3,12 @@
 import contextlib
 import io
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import types
 import unittest
 from pathlib import Path
@@ -46,6 +48,23 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("eval or exec on dynamic input", standard)
         self.assertEqual(read_json(self.work / "out" / "manifest.json")["avoid_seeds_sha256"], "")
         self.assertEqual(self.run_cli("check"), 0)
+
+    def test_the_decisions_template_holds_each_decision_ready_to_fill_in(self):
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        template = read_text(self.work / "checkpoints" / "decisions.template.toml")
+        self.assertEqual(tomllib.loads(template), {})  # copied as it is, it decides nothing
+        decided = re.sub(r"(?m)^# (?=\[|\w+ = )", "", template)
+        self.assertEqual(sorted(tomllib.loads(decided)), ["avoid", "declared", "rules"])
+        decisions = self.work / "checkpoints" / "decisions.toml"
+        decisions.write_text(decided)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("render")
+        options = "options are: logging_framework, print_statements, custom_wrapper"
+        self.assertIn(f'[rules."python:ERR-05"] winner = "CHOOSE" is not an option; {options}', str(stop.exception))
+        decided = decided.replace('"CHOOSE"', '"some"', 1).replace('winner = "CHOOSE"', 'winner = "logging_framework"')
+        decisions.write_text(decided.replace('resolution = "CHOOSE"', 'resolution = "update rule"'))
+        self.assertEqual(self.run_cli("render"), 0)
+        self.assertIn("#### ERR-05", read_text(self.work / "out" / "CODING_STANDARD.md"))
 
     def test_full_run_produces_a_checked_standard(self):
         self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
