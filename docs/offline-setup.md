@@ -22,7 +22,8 @@ Then, in the GitLab project:
    copy of the file first.
 2. **CI**: `.gitlab-ci.yml` needs a runner that has an image with Python 3.11 or newer. Set the CI variable
    `STDX_CI_IMAGE` to an image in your internal registry. No job downloads anything.
-3. **Templates**: issue and merge request templates in `.gitlab/` are picked up automatically.
+3. **Templates**: `.gitlab/` holds an issue template and a merge request template, which GitLab offers when
+   an issue or a merge request is created.
 
 ## Requirements
 

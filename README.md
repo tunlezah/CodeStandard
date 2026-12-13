@@ -120,6 +120,8 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 | `docs/` | Design, decisions, pilot, file contracts, offline setup, review response, backlog. |
 | `issues/issues.csv` | The open backlog items, ready for GitLab's issue import. |
 | `AGENTS.md` | Rules for coding agents and small models working on this repo. |
+| `.gitlab-ci.yml`, `.github/workflows/ci.yml` | CI for GitLab and GitHub: the three checks `AGENTS.md` names. |
+| `.gitlab/`, `.github/pull_request_template.md` | Issue and merge request templates. |
 
 ## What it does not do
 

@@ -469,6 +469,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 48. Add the GitLab files the documents describe, or correct the documents
 
+- **Status:** Done. `.gitlab-ci.yml` runs the three checks, `.gitlab/` holds an issue and a merge request template, and GitHub shows the same merge request template for a pull request. A test checks that each CI runs the checks `AGENTS.md` names and that every file the documents name exists.
 - **Priority:** 3
 - **Why.** docs/offline-setup.md describes a .gitlab-ci.yml and issue and merge request templates under .gitlab/, and CONTRIBUTING.md asks for 'the template'. None of these files is in the repository. A GitHub Actions workflow now runs the three checks.
 - **Files.** docs/offline-setup.md, CONTRIBUTING.md, new .gitlab-ci.yml and .gitlab/ if GitLab is the target
