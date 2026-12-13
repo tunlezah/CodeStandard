@@ -1865,6 +1865,7 @@ class RustPackTest(Tmp):
         old = self.crate_answers({"Cargo.toml": '[package]\nname = "old"\n', "src/lib.rs": "pub fn run() {}\n"})
         self.assertEqual(old[("Cargo.toml", "RS-21")], ("edition_2015", 0, ""))  # what cargo assumes when none is given
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_a_lock_file_that_git_ignores_is_not_committed(self):
         files = {"Cargo.toml": '[package]\nname = "a"\n', "Cargo.lock": "version = 3\n", ".gitignore": "Cargo.lock\n"}
         self.write_repo({**files, "src/lib.rs": "pub fn run() {}\n"})
