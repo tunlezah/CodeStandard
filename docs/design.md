@@ -179,8 +179,9 @@ C++ is read by the same reader, with what C++ adds:
 
 What this does not know: the types of expressions, so `f(a)` at the top of a class is a method
 declaration when `a` may be a type; a word in a qualifier that no file in reach names as a namespace;
-and the members that a macro writes. `tools/validate/check_structure.py cpp` compares the reading with
-libclang's.
+the members that a macro writes; and which class declares a nested class named through a class
+derived from it: `Derived::Options::load` is owned by `Derived::Options` as written, where the compiler
+finds `Base::Options`. `tools/validate/check_structure.py cpp` compares the reading with libclang's.
 
 The C measurer, `lang_c.py`, answers from this reading. It reads each file with the macros of the
 files it includes, so `LOCAL int f(void)` is static when a header in the repo defines `LOCAL`. A

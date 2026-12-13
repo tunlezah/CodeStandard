@@ -52,22 +52,20 @@ and includes are resolved inside the path.
 | Language | Compared with | Result when this was written |
 | --- | --- | --- |
 | Go | `go/scanner` | 341 of 341 files, 43,074 tokens (`net/http`, `encoding/json`, `os`) |
-| C and C++ | clang's raw lexer | 384 of 384 files, 329,587 tokens (CPython headers, ujson, bitarray, kiwisolver) |
+| C and C++ | clang's raw lexer | 8,098 of 8,098 files, 1,327,430 tokens (CPython 3.13's headers, ujson, bitarray, kiwisolver, hiredis, lz4, brotli, zstd, cffi, psutil, uWSGI, greenlet, pybind11, ninja, matplotlib, llama.cpp, ONNX, pyzmq, PyGObject, gRPC core and the abseil, RE2, upb, BoringSSL, zlib, c-ares and xxHash it vendors) |
 | Rust | the tokenizer in `proc-macro2` | 418 of 418 files, 123,662 tokens (anyhow, memchr, serde, serde_json, regex-syntax, syn, proc-macro2, quote and five more crates) |
-
 | Go declarations | `go/parser` | every fact in 1,658 files: 16,552 functions, 4,027 types, 8,972 constants and variables, 4,422 imports. The only differences are 4 receiver names and 1 import path in programs that the Go type checker's own test data keeps invalid on purpose. |
-
 | Rust declarations | `syn` | every fact in the same 418 files: 9,530 functions with their visibility and parameters, 998 test functions, 1,061 types, 724 struct fields, 3,630 impl blocks, 4,361 use paths, 926 constants and statics, 460 modules, 258 macros. No differences. |
-
 | C declarations | libclang | 660 of 1,116 files, the ones clang reads without the build's flags (hiredis, lz4, brotli, zstd, cffi, psutil, uwsgi, zlib, c-ares, upb, BoringSSL's headers): 13,239 functions with their lines and parameters, 17,332 local variables, 986 types, 760 field lists, 226 constant lists, 941 typedefs, 10,040 macros and 2,460 includes, all the same. 243 of 5,221 static functions and the `extern` of 15 of 803 variables differ: each stands behind a macro with two definitions, and which one holds is the build's choice. No file is left unread. |
+| C++ declarations | libclang | 2,408 of 3,044 files, the ones clang reads with the include paths given and no other build flags (ninja, greenlet, pybind11's headers and tests, matplotlib, RE2, llama.cpp, abseil, gRPC core): 42,070 functions with their class, kind, access, `static`, `const`, `virtual`, first line and parameters, 38,999 local variables, 6,459 types with 6,062 field lists, 397 constant lists, 2,704 typedefs and aliases, 2,919 variables, 2,818 namespaces, 2,775 macros and 22,327 includes. 3 methods in gRPC differ in their class: each is defined through a class derived from the one that declares its nested class, `CertificateProviderStore::PluginDefinition::JsonLoader` where clang finds `CertificateProviderStoreInterface::PluginDefinition`. No file is left unread. |
 
 A difference on your code is worth a bug report with the few lines around it: the lexers are the
 ground everything else for these languages stands on.
 
 The Rust checks build a small helper that depends on `proc-macro2` and `syn`. On an air-gapped machine,
-vendor those crates and name the directory in a cargo config beside the helper; the Go and C checks need
-no download. The C declarations check loads libclang with `ctypes`, so it needs the shared library and no
-Python package; set `LIBCLANG` to its path if it is not found.
+vendor those crates and name the directory in a cargo config beside the helper; the Go, C and C++ checks
+need no download. The C and C++ declarations checks load libclang with `ctypes`, so they need the shared
+library and no Python package; set `LIBCLANG` to its path if it is not found.
 
 What the Rust reader leaves alone on purpose: inside a macro call it reads functions and nothing else,
 because a macro's arguments are tokens, not items (`forward_to_deserialize_any! { struct enum }` declares

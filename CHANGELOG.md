@@ -82,8 +82,11 @@
   after labels and in the bodies of lambdas. `tools/validate/check_structure.py cpp` compares the reading with
   libclang: functions with their class, kind, access, `static`, `const`, `virtual`, first line and parameters,
   local variables, types with their fields and static members, enumerators, typedefs and aliases, variables,
-  namespaces, macros and includes. In C, `const struct KV kv;` inside a struct now declares the field `kv`.
-  (Part of backlog items 3 and 4.)
+  namespaces, macros and includes. On the 2,408 files of ninja, greenlet, pybind11, matplotlib, RE2, llama.cpp,
+  abseil and gRPC core that clang reads with their include paths, all of it is read the same (42,070 functions,
+  38,999 local variables, 6,459 types, 22,327 includes) except the class of 3 gRPC methods, each defined through
+  a class derived from the one that declares its nested class. No file of the 3,044 is left unread. In C,
+  `const struct KV kv;` inside a struct now declares the field `kv`. (Part of backlog items 3 and 4.)
 - Added a reader for C, `lang_cfamily.py`, that finds a file's declarations from its tokens with no
   preprocessor: functions with their parameters, lines, storage and local variables, old-style definitions
   included; structs, unions and enums with their fields and constants; typedefs, file-level variables,
