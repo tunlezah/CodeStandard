@@ -356,7 +356,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 36. Fix Checkpoint B rendering and stop publishing example seeds
 
-- **Status:** Partly done: decisions are checked and a decided rule is restated, and a run reads a seed list only when `paths.avoid_seeds` names one; the example list is the demo's. Open: a decisions template beside `B_review.md`.
+- **Status:** Done. Decisions are checked and a decided rule is restated; a run reads a seed list only when `paths.avoid_seeds` names one, and the example list is the demo's; `checkpoints/decisions.template.toml` holds every Checkpoint B decision, commented out, with the values it takes.
 - **Priority:** 3
 - **Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py

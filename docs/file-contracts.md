@@ -29,6 +29,7 @@ cross-checks the ids between files.
   draft/rules.jsonl              model-written title, rule and detail per rule
   checkpoints/A_review.md        generated sheet for Checkpoint A
   checkpoints/B_review.md        generated sheet for Checkpoint B
+  checkpoints/decisions.template.toml  generated: each Checkpoint B decision, commented out
   checkpoints/decisions.toml     written by a person at Checkpoint B
   checkpoints/<A|B|C>.approved   written by `stdx approve`
   calls/in, calls/out            prompt and answer files in `files` mode
@@ -154,7 +155,9 @@ confirmed = true
 resolution = "keep rule and fix code"
 ```
 
-`checkpoints/B_review.md` lists every key that needs a decision.
+`checkpoints/B_review.md` lists every key that needs a decision, and `checkpoints/decisions.template.toml`
+holds each one commented out, with the options or resolutions it takes and `CHOOSE` where a value must be
+picked. Copy it to `decisions.toml` and uncomment what you decide; a `CHOOSE` left in is refused.
 
 The file is checked whenever it is read, and a problem stops the stage with the file name and the key:
 

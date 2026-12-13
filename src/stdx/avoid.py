@@ -1,9 +1,9 @@
 """Stage 10. Avoid: find what the team stays away from, and prove each absence by searching every file."""
 
 import csv
+import json
 import re
 from collections import defaultdict
-from pathlib import Path
 
 from .inventory import in_scope, load_inventories
 from .languages import masked_lines
@@ -11,7 +11,7 @@ from .measure import comment_prefixes
 from .model import cached_complete, make_model
 from .parse import parse_avoid_blocks, pattern_problem
 from .plan import active_languages
-from .tally import decided_tallies, load_decisions, rule_items
+from .tally import RESOLUTIONS, decided_tallies, load_decisions, rule_items
 from .util import any_glob, fill, log, read_jsonl, safe_read_text, split_lines, write_jsonl, write_text
 
 JUSTIFY = re.compile(r"(safety|security|nosec|noqa|nolint|justif|intentional|deliberate|because|reason)", re.I)
@@ -180,6 +180,7 @@ def write_checkpoint_b(ctx, tallies, verified):
         "# Checkpoint B: decisions before drafting",
         "",
         "Record decisions in `checkpoints/decisions.toml`, then run `stdx approve B`.",
+        "`checkpoints/decisions.template.toml` holds each one below, commented out, with the values it takes.",
         "Every key below is ready to paste. Leave an item out to accept what the data shows.",
         "",
         "## 1. Open decisions (repos are split)",
@@ -223,6 +224,48 @@ def write_checkpoint_b(ctx, tallies, verified):
         "",
     ]
     write_text(ctx.p("checkpoints/B_review.md"), "\n".join(lines))
+    write_text(ctx.p("checkpoints/decisions.template.toml"), decisions_template(ctx, tallies, verified))
+
+
+def decisions_template(ctx, tallies, verified):
+    """Return a decisions.toml with every Checkpoint B decision written out and commented, the values it takes
+    beside it. A choice is left as CHOOSE, so a line uncommented and not filled in is refused, not applied."""
+    options = {q["id"]: q["options"] for q in ctx.questions}
+    lines = [
+        "# Checkpoint B decisions. checkpoints/B_review.md explains each item. Copy this file to decisions.toml,",
+        '# remove the "# " before each decision you make, replace CHOOSE, then run `stdx approve B`.',
+        "# Whatever stays a comment accepts what the data shows.",
+        "",
+        "# 1. Open decisions (repos are split)",
+    ]
+    for lang, entries in sorted(tallies["languages"].items()):
+        for qid, e in sorted(entries.items()):
+            if e["standing"] == "split":
+                lines += [
+                    "",
+                    f"# {e['question']} Options: {', '.join(options.get(qid, []))}.",
+                    f"# [rules.{json.dumps(f'{lang}:{qid}')}]",
+                    '# winner = "CHOOSE"',
+                    '# why = ""',
+                ]
+    lines += ["", "# 2. Declared but not followed. Resolutions:", *(f"#    {r}" for r in RESOLUTIONS)]
+    for c in tallies["declared_conflicts"]:
+        lines += [
+            "",
+            f"# {c['question']} Declared {c['declared']} at {c['source']}.",
+            f"# [declared.{json.dumps(c['key'])}]",
+            '# resolution = "CHOOSE"',
+        ]
+    lines += ["", "# 3. Absences to confirm: set confirmed = true, or drop = true to leave one out."]
+    for v in verified:
+        if v["label"] in ("Not used (verified)", "Rare (exceptions listed)"):
+            lines += ["", f"# {v['what']}: {v['label']}", f"# [avoid.{json.dumps(v['id'])}]", "# confirmed = true"]
+    lines += [
+        "",
+        '# 4. To leave any rule out of the standard, add [rules."<language>:<question id>"] with drop = true.',
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def run_avoid(ctx):

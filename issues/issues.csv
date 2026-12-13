@@ -297,21 +297,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** security, avoid, reliability
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P3] Fix Checkpoint B rendering and stop publishing example seeds,"**Status.** Partly done: decisions are checked and a decided rule is restated, and a run reads a seed list only when `paths.avoid_seeds` names one; the example list is the demo's. Open: a decisions template beside `B_review.md`.
-
-**Priority:** 3
-
-**Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
-
-**Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py
-
-**Do.** Recompute the repo counts, the deviations and the example for the decided winner. Check decisions.toml when it is loaded: known rule ids, winners that are options of their question, known keys; on error name the file and the key. Write a decisions.toml template with the valid options beside B_review.md. Use the packaged seeds only when the config asks for them, as the demo config should.
-
-**Done when.** Tests show that a settled split lists the repos that follow and deviate from the chosen option, that an unknown winner is refused, and that a run with no seed file has no 'Example seed' row.
-
-**Suggested labels:** tally, render, avoid
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P3] Give notes stable ids and keep single declared rules,"**Priority:** 3
 
 **Why.** Note ids are positions and are renumbered on every rebuild. After round 2 a cluster can point at other notes: 'do not use eval' was cited to a file that does not say it. The cluster prompt sends single notes to MISC and MISC is dropped, so a rule stated once in a team document is lost. Declared notes are clustered as kind 'avoid', which turned 'function names use snake_case' into a prohibition. The mock hides all three.

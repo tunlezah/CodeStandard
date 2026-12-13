@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The avoid stage writes `checkpoints/decisions.template.toml` beside `B_review.md`: every decision Checkpoint B
+  asks for, commented out, with the options or resolutions it takes. Copy it to `decisions.toml` and uncomment
+  what you decide. A choice is written as `CHOOSE`, so a line uncommented and not filled in is refused with the
+  values it takes instead of deciding anything.
 - A run no longer publishes example bans as the team's own. With `paths.avoid_seeds` empty it used the five
   packaged example seeds, and every one appeared in the standard as **Prohibited (declared)**. A run now reads a
   seed list only when its config names one. The example list moved beside the demo's config, to
