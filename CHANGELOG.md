@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- NAM-04, how constants are named, has a `kPascalCase` option: a `k` before a capitalised name with no
+  underscore, `kMaxRows` or `kURL`, as Google's C++ style names constants. Scripts answer it in Python, Go, Rust,
+  C and C++; such a name was reported as `other`, or in Python and Go as `same_as_variables`.
 - The avoid stage writes `checkpoints/decisions.template.toml` beside `B_review.md`: every decision Checkpoint B
   asks for, commented out, with the options or resolutions it takes. Copy it to `decisions.toml` and uncomment
   what you decide. A choice is written as `CHOOSE`, so a line uncommented and not filled in is refused with the

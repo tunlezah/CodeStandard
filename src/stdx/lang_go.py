@@ -11,7 +11,7 @@ from . import pack_go
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, comments, line_of, line_starts, mask, skip_group
-from .util import safe_read_text, split_lines
+from .util import k_prefixed, safe_read_text, split_lines
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01"} | pack_go.MEASURED
@@ -430,7 +430,7 @@ def measure(text, path=""):
             style = name_style(value["name"])
             if style != "neutral":
                 option = {"upper_snake": "UPPER_SNAKE", "mixed_caps": "same_as_variables"}.get(style, "other")
-                see("NAM-04", option, value["line"], value["name"])
+                see("NAM-04", "kPascalCase" if k_prefixed(value["name"]) else option, value["line"], value["name"])
     public = [(f["line"], f["name"]) for f in judged if f["exported"]]
     documented = [item for item in public if item[0] in found["docs"]]
     idioms = pack_go.measure(found, code, text, starts, path, names)
