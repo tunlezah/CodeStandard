@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The demo's example seed list, `examples/demo/avoid_seeds.csv`, has seeds for Go (TLS checks switched off,
+  `unsafe`, a command run through a shell, `panic`), Rust (`unsafe` blocks, `mem::transmute`, `unwrap` outside
+  tests) and C++ (unbounded string copies, `reinterpret_cast`, `system`), beside the Python and C ones. A test
+  checks that every seed passes its self-test and finds its example in code, with comments and strings blanked.
 - NAM-04, how constants are named, has a `kPascalCase` option: a `k` before a capitalised name with no
   underscore, `kMaxRows` or `kURL`, as Google's C++ style names constants. Scripts answer it in Python, Go, Rust,
   C and C++; such a name was reported as `other`, or in Python and Go as `same_as_variables`.
