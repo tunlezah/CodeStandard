@@ -5,7 +5,7 @@ import io
 import tokenize
 from collections import Counter
 
-from .util import est_tokens, name_case, split_lines, window_chunks
+from .util import est_tokens, k_prefixed, name_case, split_lines, window_chunks
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "TYP-01", "DEP-05"}
@@ -94,6 +94,7 @@ def measure_python(text):
                 continue
             case = name_case(target.id)
             option = "UPPER_SNAKE" if case == "UPPER_SNAKE" else "other" if case == "other" else "same_as_variables"
+            option = "kPascalCase" if k_prefixed(target.id) else option
             see("NAM-04", option, node.lineno, target.id)
 
     answers = []

@@ -7,7 +7,7 @@ from .lang_cfamily import include_edges, include_index, macros_in_reach, resolve
 from .lang_common import chunk_at, coverage, tally
 from .lang_python import _cycles
 from .lexing import code_lines, comments, line_starts, mask
-from .util import name_case, regular_files, safe_read_text, split_lines
+from .util import k_prefixed, name_case, regular_files, safe_read_text, split_lines
 
 # what a node of the include graph is: a .c file with its header, or a file alone
 GRAPH_UNIT = "modules"
@@ -156,12 +156,15 @@ def type_style(name):
 
 
 def constant_style(name):
-    """Classify a constant's name: UPPER_SNAKE, same_as_variables or other."""
+    """Classify a constant's name: UPPER_SNAKE, kPascalCase (kMaxRows), same_as_variables or other."""
     case = name_case(name)
     if case == "UPPER_SNAKE":
         return "UPPER_SNAKE"
-    marked = name[:1] == "k" and name[1:2].isupper()  # kMaxRows: a constant's own style
-    return "same_as_variables" if case in ("snake_case", "camelCase", "neutral") and not marked else "other"
+    if k_prefixed(name):
+        return "kPascalCase"
+    if name[:1] == "k" and name[1:2].isupper():  # kMax_rows: a constant's own mark, in no style the bank names
+        return "other"
+    return "same_as_variables" if case in ("snake_case", "camelCase", "neutral") else "other"
 
 
 def first_by_name(items):

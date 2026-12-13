@@ -2,7 +2,7 @@ id,lens,applies_to,source,lang,question,options
 NAM-01,NAM,src,script,,Which case do function and method names use?,snake_case;camelCase;PascalCase;other
 NAM-02,NAM,src,script,,Which case do local variables use?,snake_case;camelCase;other
 NAM-03,NAM,src,script,,Which case do type and class names use?,PascalCase;snake_case;prefixed;other
-NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;other
+NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;kPascalCase;other
 NAM-05,NAM,any,script,,Which case do file names use?,snake_case;kebab-case;PascalCase;camelCase;other
 NAM-06,NAM,src,model,,How much are identifiers abbreviated?,full_words;common_abbreviations_only;heavily_abbreviated
 NAM-07,NAM,src,script,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed

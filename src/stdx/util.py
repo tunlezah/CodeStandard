@@ -197,6 +197,12 @@ def name_case(name):
     return "PascalCase" if n[0].isupper() else "camelCase"
 
 
+def k_prefixed(name):
+    """Return True when a constant's name is a k before a capitalised name with no underscore, kMaxRows or
+    kURL, as Google's C++ style names constants."""
+    return name[:1] == "k" and "_" not in name and name_case(name[1:]) in ("PascalCase", "UPPER_SNAKE")
+
+
 def window_chunks(lines, max_tokens, first=1):
     """Split lines into (start, end) line ranges of about max_tokens, cutting at blank lines when possible."""
     spans, start, acc = [], first, 0

@@ -14,7 +14,7 @@ from .inventory import file_role
 from .lang_common import chunk_at, coverage, in_spans, tally
 from .lang_python import _cycles
 from .lexing import code_lines, code_tokens, line_of, line_starts, mask, tokens
-from .util import est_tokens, name_case, safe_read_text, split_lines
+from .util import est_tokens, k_prefixed, name_case, safe_read_text, split_lines
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "DEP-05"} | pack_rust.MEASURED
@@ -640,10 +640,12 @@ def type_style(name):
 
 
 def constant_style(name):
-    """Classify a constant's name: UPPER_SNAKE, same_as_variables or other."""
+    """Classify a constant's name: UPPER_SNAKE, kPascalCase (kMaxRows), same_as_variables or other."""
     bare = name.removeprefix("r#").strip("_")
     if bare.upper() == bare and bare.lower() != bare:
         return "UPPER_SNAKE"
+    if k_prefixed(bare):
+        return "kPascalCase"
     return "same_as_variables" if bare.lower() == bare else "other"
 
 

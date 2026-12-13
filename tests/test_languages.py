@@ -3181,7 +3181,7 @@ class CMeasureTest(Tmp):
             {
                 "UPPER_SNAKE": (7, "STORE_MAX_ROWS"),
                 "same_as_variables": (8, "store_default_name"),
-                "other": (17, "kStoreBroken"),
+                "kPascalCase": (17, "kStoreBroken"),
             },
         )
         source = self.options(STORE_C, "src/store.c")
@@ -3607,7 +3607,7 @@ class CppMeasureTest(Tmp):
         # Reset overrides a base's method and names nothing of the author's; constructors and operators neither
         self.assertEqual(found["NAM-01"], {"camelCase": (15, "addOrder")})
         self.assertEqual(found["NAM-03"], {"PascalCase": (10, "OrderBook")})
-        self.assertEqual(found["NAM-04"], {"other": (6, "kMaxOrders"), "UPPER_SNAKE": (7, "ORDERS_LIMIT")})
+        self.assertEqual(found["NAM-04"], {"kPascalCase": (6, "kMaxOrders"), "UPPER_SNAKE": (7, "ORDERS_LIMIT")})
         # count_ and names_ carry a marker; m_capacity another
         self.assertEqual(found["NAM-08"], {"other_marker": (21, "count_")})
 

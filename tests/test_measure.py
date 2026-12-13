@@ -11,7 +11,8 @@ from stdx.lang_python import chunk_python, import_graph, mask_python, measure_py
 from stdx.measure import file_name_answer, file_stats
 from stdx.languages import measure, repo_context
 from stdx.lexing import code_lines, line_starts
-from stdx.util import glob_match, name_case, redact_secrets, split_lines, window_chunks, write_text
+from stdx.config import PACKAGE_DIR, load_questions
+from stdx.util import glob_match, k_prefixed, name_case, redact_secrets, split_lines, window_chunks, write_text
 
 SOURCE = '''"""Module docstring."""
 import os
@@ -274,3 +275,28 @@ class LineNumberTest(unittest.TestCase):
         _, spans = chunk_python(text, 16)
         self.assertEqual(spans[-1][1], len(lines))
         self.assertEqual([lines[start - 1] for start, _ in spans[1:]], ["def readValue():", "def last():"])
+
+
+BANK = PACKAGE_DIR / "data" / "questions.csv"
+
+
+class ConstantNameTest(unittest.TestCase):
+    """NAM-04: a k before a capital, kMaxRows, is a constant style of its own in every language."""
+
+    SOURCES = {
+        "python": "kMaxRows = 10\nRETRY_LIMIT = 3\n",
+        "c": "static const int kMaxRows = 10;\nstatic const int RETRY_LIMIT = 3;\n",
+        "cpp": "constexpr int kMaxRows = 10;\nconstexpr int RETRY_LIMIT = 3;\n",
+        "go": "package store\n\nconst kMaxRows = 10\nconst RETRY_LIMIT = 3\n",
+        "rust": "const kMaxRows: usize = 10;\nconst RETRY_LIMIT: usize = 3;\n",
+    }
+
+    def test_a_k_before_a_capital_is_its_own_style(self):
+        for lang, text in self.SOURCES.items():
+            reading = measure(lang, text, f"src/store.{lang}", repo_context(lang, Path("."), []))
+            found = {(option, anchor) for qid, option, _, anchor in reading["answers"] if qid == "NAM-04"}
+            with self.subTest(lang=lang):
+                self.assertEqual(found, {("kPascalCase", "kMaxRows"), ("UPPER_SNAKE", "RETRY_LIMIT")})
+        self.assertIn("kPascalCase", next(q for q in load_questions([BANK]) if q["id"] == "NAM-04")["options"])
+        self.assertEqual([k_prefixed(name) for name in ("kMaxRows", "kHTTP", "kind", "k", "kMax_rows")],
+                         [True, True, False, False, False])
