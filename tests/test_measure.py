@@ -1,5 +1,7 @@
 """Script measurement: glob matching, name classification, Python ast measures, masking, import cycles."""
 
+import csv
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,7 +11,8 @@ from stdx.inventory import file_role
 from stdx import lang_c, lang_cpp
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
-from stdx.languages import measure, repo_context
+from stdx.languages import masked_lines, measure, repo_context
+from stdx.parse import pattern_problem
 from stdx.lexing import code_lines, line_starts
 from stdx.config import PACKAGE_DIR, load_questions
 from stdx.util import glob_match, k_prefixed, name_case, redact_secrets, split_lines, window_chunks, write_text
@@ -300,3 +303,19 @@ class ConstantNameTest(unittest.TestCase):
         self.assertIn("kPascalCase", next(q for q in load_questions([BANK]) if q["id"] == "NAM-04")["options"])
         self.assertEqual([k_prefixed(name) for name in ("kMaxRows", "kHTTP", "kind", "k", "kMax_rows")],
                          [True, True, False, False, False])
+
+
+class SeedListTest(unittest.TestCase):
+    """The demo's example seed list: one pattern per banned construct, in each language stdx reads."""
+
+    def test_every_seed_finds_its_own_example_where_it_searches(self):
+        path = Path(__file__).resolve().parent.parent / "examples" / "demo" / "avoid_seeds.csv"
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual({row["lang"] for row in rows}, {"python", "c", "cpp", "go", "rust"})
+        for row in rows:
+            with self.subTest(seed=row["id"]):
+                self.assertIsNone(pattern_problem(row["pattern"], row["example"]))
+                # a seed that searches code must find its example once comments and strings are blanked
+                lines = masked_lines(row["lang"], row["example"]) if row["scope"] == "code" else [row["example"]]
+                self.assertTrue(any(re.search(row["pattern"], line) for line in lines))
