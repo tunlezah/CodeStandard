@@ -30,11 +30,22 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         shutil.copytree(DEMO / "repos", self.tmp / "repos")
         shutil.copy(DEMO / "stdx.toml", self.tmp / "stdx.toml")
+        shutil.copy(DEMO / "avoid_seeds.csv", self.tmp / "avoid_seeds.csv")
         self.config = str(self.tmp / "stdx.toml")
         self.work = self.tmp / "work"
 
     def run_cli(self, *args):
         return main(["--config", self.config, *args])
+
+    def test_a_run_whose_config_names_no_seed_list_publishes_no_seeded_ban(self):
+        base = read_text(self.config)
+        Path(self.config).write_text("".join(line for line in base.splitlines(True) if "avoid_seeds" not in line))
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertNotIn("Example seed", standard)
+        self.assertNotIn("eval or exec on dynamic input", standard)
+        self.assertEqual(read_json(self.work / "out" / "manifest.json")["avoid_seeds_sha256"], "")
+        self.assertEqual(self.run_cli("check"), 0)
 
     def test_full_run_produces_a_checked_standard(self):
         self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
@@ -209,7 +220,7 @@ class PipelineTest(unittest.TestCase):
         packaged = read_text(PACKAGE_DIR / "data" / "questions.csv")
         bank.write_text(packaged.replace("How broad are catch blocks?", "How wide are catch blocks?"))
         base = read_text(self.config)
-        Path(self.config).write_text(base + f'[paths]\nquestions = "{bank.as_posix()}"\n')
+        Path(self.config).write_text(base.replace("[paths]\n", f'[paths]\nquestions = "{bank.as_posix()}"\n'))
         reworded = self.planned_calls()
         changed = {qids for qids in before if before[qids] != reworded[qids]}
         self.assertTrue(changed)
@@ -301,7 +312,8 @@ class PipelineTest(unittest.TestCase):
         prompts = self.tmp / "prompts"
         shutil.copytree(PACKAGE_DIR / "prompts", prompts)
         (prompts / "observe_user.txt").write_text("Describe the code.\n")
-        Path(self.config).write_text(read_text(self.config) + f'\n[paths]\nprompts_dir = "{prompts.as_posix()}"\n')
+        base = read_text(self.config)
+        Path(self.config).write_text(base.replace("[paths]\n", f'[paths]\nprompts_dir = "{prompts.as_posix()}"\n'))
         for stage in ("inventory", "measure", "plan"):
             self.run_cli(stage)
         self.assertEqual(self.run_cli("observe-r1"), EXIT_MODEL_FAILURE)

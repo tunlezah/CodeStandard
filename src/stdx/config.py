@@ -359,7 +359,8 @@ class Ctx:
 
     @property
     def seeds_path(self):
-        return Path(self.cfg["paths"]["avoid_seeds"] or PACKAGE_DIR / "data" / "avoid_seeds.csv")
+        """Return the team's list of banned constructs, or None when the config names none."""
+        return Path(self.cfg["paths"]["avoid_seeds"]) if self.cfg["paths"]["avoid_seeds"] else None
 
     @property
     def prompts_dir(self):

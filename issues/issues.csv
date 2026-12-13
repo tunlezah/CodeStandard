@@ -148,7 +148,7 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 
 **Why.** Line regexes miss constructs that span lines.
 
-**Files.** src/stdx/avoid.py, src/stdx/data/avoid_seeds.csv
+**Files.** src/stdx/avoid.py, examples/demo/avoid_seeds.csv
 
 **Do.** Add an optional 'engine' column to the seed file (regex, semgrep, ast-grep). If the engine's binary is on PATH use it, else mark the seed 'not searched: engine missing'.
 
@@ -297,7 +297,7 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** security, avoid, reliability
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P3] Fix Checkpoint B rendering and stop publishing example seeds,"**Status.** Partly done: decisions are checked and a decided rule is restated. Open: a decisions template beside `B_review.md`, and using the packaged seeds only when the config asks for them.
+[P3] Fix Checkpoint B rendering and stop publishing example seeds,"**Status.** Partly done: decisions are checked and a decided rule is restated, and a run reads a seed list only when `paths.avoid_seeds` names one; the example list is the demo's. Open: a decisions template beside `B_review.md`.
 
 **Priority:** 3
 

@@ -447,7 +447,7 @@ def write_manifest(ctx, config_path=None):
         "config_sha256": sha256_file(config_path) if config_path else "",
         "questions_sha256": sha256_file(ctx.bank_path),
         "promoted_questions_sha256": sha256_file(ctx.p("questions_promoted.csv")),
-        "avoid_seeds_sha256": sha256_file(ctx.seeds_path),
+        "avoid_seeds_sha256": sha256_file(ctx.seeds_path) if ctx.seeds_path else "",
         "prompts_hash": prompt_hash,
         "model": model,
         "seed": ctx.cfg["seed"],

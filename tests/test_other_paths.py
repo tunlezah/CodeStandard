@@ -277,6 +277,7 @@ class OtherLanguageTest(Tmp):
         config.write_text(
             "min_files_per_language = 3\nrecency_months = 0\n"
             '[[repos]]\nname = "one"\npath = "one"\n[[repos]]\nname = "two"\npath = "two"\n'
+            f'[paths]\navoid_seeds = "{(DEMO / "avoid_seeds.csv").as_posix()}"\n'
             '[thresholds]\nmin_evidence_units = 3\n[model]\nmode = "mock"\n'
         )
         self.assertEqual(main(["--config", str(config), "run-all", "--no-checkpoints"]), 0)
@@ -311,6 +312,7 @@ class OtherLanguageTest(Tmp):
 
     def test_a_repo_without_a_language_does_not_lower_that_languages_standing(self):
         shutil.copytree(DEMO / "repos", self.tmp / "repos")
+        shutil.copy(DEMO / "avoid_seeds.csv", self.tmp / "avoid_seeds.csv")
         for name in ("temp", "humid", "press", "light"):
             target = self.tmp / "repos" / "delta" / "src" / f"{name}_sensor.c"
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -381,6 +383,7 @@ class PromptTest(Tmp):
 class ChunkingTest(Tmp):
     def test_large_files_are_chunked_and_anchors_still_resolve(self):
         shutil.copytree(DEMO / "repos", self.tmp / "repos")
+        shutil.copy(DEMO / "avoid_seeds.csv", self.tmp / "avoid_seeds.csv")
         config = self.tmp / "stdx.toml"
         config.write_text(read_text(DEMO / "stdx.toml") + "\n[call]\nmax_unit_tokens = 120\n")
         self.assertEqual(main(["--config", str(config), "run-all", "--no-checkpoints"]), 0)

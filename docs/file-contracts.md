@@ -128,6 +128,10 @@ Columns: `id, lens, applies_to, source, lang, question, options`.
 
 ## avoid_seeds.csv
 
+The team's list of banned constructs, read only when `paths.avoid_seeds` names it; a run without one has
+no seeded items. Every item on it is reported as **Prohibited (declared)**, so it must hold the team's own
+bans, not examples. `examples/demo/avoid_seeds.csv` is the demo's.
+
 Columns: `id, lang, what, pattern, example, severity, allowed_in, scope, note`.
 
 - `allowed_in`: globs separated by `;` where hits are permitted and counted apart.
