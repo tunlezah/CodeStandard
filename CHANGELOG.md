@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added the GitLab files `docs/offline-setup.md` and `CONTRIBUTING.md` describe: `.gitlab-ci.yml`, which runs the
+  three checks from `AGENTS.md` on an image named by `STDX_CI_IMAGE` and downloads nothing, and an issue and a
+  merge request template in `.gitlab/`. GitHub shows the same template for a pull request. A test checks that both
+  CIs run the checks `AGENTS.md` names and that every file the documents name exists.
 - The demo's example seed list, `examples/demo/avoid_seeds.csv`, has seeds for Go (TLS checks switched off,
   `unsafe`, a command run through a shell, `panic`), Rust (`unsafe` blocks, `mem::transmute`, `unwrap` outside
   tests) and C++ (unbounded string copies, `reinterpret_cast`, `system`), beside the Python and C ones. A test

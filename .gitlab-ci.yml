@@ -1,0 +1,14 @@
+# Runs the three checks from AGENTS.md, as .github/workflows/ci.yml does on GitHub. stdx needs nothing but
+# Python 3.11 or newer, so the job downloads nothing: set the CI/CD variable STDX_CI_IMAGE to an image with
+# Python in your internal registry.
+checks:
+  stage: test
+  image: $STDX_CI_IMAGE
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - python3 --version
+    - python3 -m unittest discover -s tests -t .
+    - python3 bin/stdx --config examples/demo/stdx.toml run-all --no-checkpoints
+    - python3 bin/stdx --config examples/demo/stdx.toml check

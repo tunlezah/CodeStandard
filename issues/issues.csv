@@ -433,16 +433,3 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** product, tooling
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-"[P3] Add the GitLab files the documents describe, or correct the documents","**Priority:** 3
-
-**Why.** docs/offline-setup.md describes a .gitlab-ci.yml and issue and merge request templates under .gitlab/, and CONTRIBUTING.md asks for 'the template'. None of these files is in the repository. A GitHub Actions workflow now runs the three checks.
-
-**Files.** docs/offline-setup.md, CONTRIBUTING.md, new .gitlab-ci.yml and .gitlab/ if GitLab is the target
-
-**Do.** Decide where the project lives. For GitLab, add a .gitlab-ci.yml that runs the three checks from AGENTS.md and the two templates. Otherwise remove the GitLab steps from the documents.
-
-**Done when.** Every file the documents name exists, or the documents no longer name it.
-
-**Suggested labels:** docs, ci
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
