@@ -85,4 +85,4 @@ timeout_s = 300
 [paths]                            # relative to this file; a path that does not exist is refused
 questions = ""                     # your edited copy of questions.csv; empty = the packaged bank
 prompts_dir = ""                   # your edited prompt templates; empty = the packaged ones
-avoid_seeds = ""                   # your banned-construct list; empty = the packaged examples
+avoid_seeds = ""                   # your banned-construct list; empty = none (examples/demo/ has an example)

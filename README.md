@@ -112,7 +112,7 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 | --- | --- |
 | `src/stdx/` | The tool. One module per stage. |
 | `src/stdx/data/questions.csv` | The question bank: 152 closed questions in nine lenses, 71 for every language and packs for Go, Rust, C and C++. |
-| `src/stdx/data/avoid_seeds.csv` | Example banned-construct list. Replace it with yours. |
+| `examples/demo/avoid_seeds.csv` | Example banned-construct list, used by the demo. Name your own in `paths.avoid_seeds`. |
 | `src/stdx/prompts/` | The prompt templates. |
 | `src/stdx/schemas/` | JSON Schemas for every working file. |
 | `tests/` | Unit and end-to-end tests. Standard library `unittest`. |

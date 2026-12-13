@@ -18,9 +18,10 @@ JUSTIFY = re.compile(r"(safety|security|nosec|noqa|nolint|justif|intentional|del
 
 
 def load_seeds(ctx):
-    """Seed rows from avoid_seeds.csv: constructs people have already banned, with search patterns."""
+    """Return the rows of the config's avoid_seeds.csv, constructs the team has banned, with search patterns;
+    none when the config names no such file."""
     path = ctx.seeds_path
-    if not Path(path).exists():
+    if path is None or not path.exists():
         return []
     out = []
     with open(path, newline="", encoding="utf-8") as handle:

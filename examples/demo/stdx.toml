@@ -26,6 +26,9 @@ name = "poc"
 path = "repos/poc"
 tier = "research"
 
+[paths]
+avoid_seeds = "avoid_seeds.csv"   # the example banned-construct list; a run whose config names none has none
+
 [thresholds]
 min_evidence_units = 3
 promote_min_files = 3

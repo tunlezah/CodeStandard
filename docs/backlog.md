@@ -154,7 +154,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 - **Priority:** 3
 - **Why.** Line regexes miss constructs that span lines.
-- **Files.** src/stdx/avoid.py, src/stdx/data/avoid_seeds.csv
+- **Files.** src/stdx/avoid.py, examples/demo/avoid_seeds.csv
 - **Do.** Add an optional 'engine' column to the seed file (regex, semgrep, ast-grep). If the engine's binary is on PATH use it, else mark the seed 'not searched: engine missing'.
 - **Done when.** Tests pass with no engine installed; a seed using a missing engine is reported, not silently skipped.
 - **Labels:** avoid
@@ -356,7 +356,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 36. Fix Checkpoint B rendering and stop publishing example seeds
 
-- **Status:** Partly done: decisions are checked and a decided rule is restated. Open: a decisions template beside `B_review.md`, and using the packaged seeds only when the config asks for them.
+- **Status:** Partly done: decisions are checked and a decided rule is restated, and a run reads a seed list only when `paths.avoid_seeds` names one; the example list is the demo's. Open: a decisions template beside `B_review.md`.
 - **Priority:** 3
 - **Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py

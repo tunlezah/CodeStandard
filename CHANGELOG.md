@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A run no longer publishes example bans as the team's own. With `paths.avoid_seeds` empty it used the five
+  packaged example seeds, and every one appeared in the standard as **Prohibited (declared)**. A run now reads a
+  seed list only when its config names one. The example list moved beside the demo's config, to
+  `examples/demo/avoid_seeds.csv`, and the demo names it, so the demo's standard is unchanged.
 - `docs/offline-setup.md` shows how to run `stdx conform` on each merge request: what the CI image holds,
   the GitLab job, and what a failing job prints. A test runs the job's command as written and compares its
   output with the one the document shows.
