@@ -2,25 +2,25 @@ id,lens,applies_to,source,lang,question,options
 NAM-01,NAM,src,script,,Which case do function and method names use?,snake_case;camelCase;PascalCase;other
 NAM-02,NAM,src,script,,Which case do local variables use?,snake_case;camelCase;other
 NAM-03,NAM,src,script,,Which case do type and class names use?,PascalCase;snake_case;prefixed;other
-NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;other
+NAM-04,NAM,src,script,,How are constants named?,UPPER_SNAKE;same_as_variables;kPascalCase;other
 NAM-05,NAM,any,script,,Which case do file names use?,snake_case;kebab-case;PascalCase;camelCase;other
 NAM-06,NAM,src,model,,How much are identifiers abbreviated?,full_words;common_abbreviations_only;heavily_abbreviated
-NAM-07,NAM,src,model,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
-NAM-08,NAM,src,model,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
+NAM-07,NAM,src,script,,Do boolean names carry a prefix such as is or has?,prefixed;not_prefixed
+NAM-08,NAM,src,script,,How are private or internal members marked?,leading_underscore;access_keyword;other_marker;not_marked*
 NAM-09,NAM,src,model,,Do names carry units or types?,units_in_name;type_in_name;neither*
 NAM-10,NAM,test,model,,What pattern do test names follow?,test_thing_condition;should_sentence;describe_it;other
 DOC-01,DOC,src,script,,How many public functions have a doc comment?,all_or_nearly_all;some;none*
-DOC-02,DOC,src,model,,Which doc comment format is used?,google;numpy;sphinx_rest;javadoc_doxygen;plain_prose;other
+DOC-02,DOC,src,script,,Which doc comment format is used?,google;numpy;sphinx_rest;javadoc_doxygen;plain_prose;other
 DOC-03,DOC,src,model,,Do doc comments describe each parameter and return value?,described;not_described
 DOC-04,DOC,any,model,,What does the file header contain?,purpose;licence_only;purpose_and_licence;no_header*
 DOC-05,DOC,src,model,,What do inline comments mostly explain?,why;what;no_inline_comments*
 DOC-06,DOC,src,model,,Are comments written as full sentences?,full_sentences;fragments
-DOC-07,DOC,any,model,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
+DOC-07,DOC,any,script,,How are TODO and FIXME markers written?,with_owner_or_ticket;bare;none_present*
 DOC-08,DOC,src,model,,Is commented-out code present?,present;absent*
-DOC-09,DOC,src,model,,Are banner comments used to split a file into sections?,used;not_used*
-DOC-10,DOC,src,model,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
-STR-01,STR,src,model,,What is the main organising unit?,free_functions;classes
-STR-02,STR,src,model,,How deep is inheritance?,one_level;two_or_more;none*
+DOC-09,DOC,src,script,,Are banner comments used to split a file into sections?,used;not_used*
+DOC-10,DOC,src,script,,Are risky operations explained with a marked comment such as SAFETY or SECURITY?,marked;explained_unmarked;not_explained
+STR-01,STR,src,script,,What is the main organising unit?,free_functions;classes
+STR-02,STR,src,script,,How deep is inheritance?,one_level;two_or_more;none*
 STR-03,STR,src,model,,How do functions get their dependencies?,passed_in;created_inside;module_globals
 STR-04,STR,src,model,,How are many parameters handled?,long_parameter_lists;grouped_in_object;named_or_keyword_only
 STR-05,STR,src,model,,How is nesting kept down?,guard_clauses_early_return;nested_conditionals
@@ -30,43 +30,124 @@ STR-08,STR,src,model,,In what order do things appear in a file?,public_first;cal
 STR-09,STR,src,model,,How are imports grouped?,grouped_stdlib_thirdparty_local;single_sorted_block;unsorted
 STR-10,STR,src,model,,Are blank lines used to separate steps inside functions?,used;not_used*
 ERR-01,ERR,src,model,,How are failures signalled?,exceptions;return_codes;result_types
-ERR-02,ERR,src,model,,How broad are catch blocks?,specific_types;catch_all
+ERR-02,ERR,src,script,,How broad are catch blocks?,specific_types;catch_all
 ERR-03,ERR,src,model,,What happens to a caught error?,logged_and_reraised;wrapped_with_context;converted_to_return_value;swallowed
 ERR-04,ERR,src,model,,Are custom error types defined?,defined;not_defined*
 ERR-05,ERR,src,model,,How is logging done?,logging_framework;print_statements;custom_wrapper
 ERR-06,ERR,src,model,,How are log messages formed?,structured_fields;formatted_strings;string_concatenation
 ERR-07,ERR,src,model,,Where is input validated?,at_function_entry;deep_in_logic;not_validated*
-ERR-08,ERR,src,model,,Are assertions used in non-test code?,used;not_used*
+ERR-08,ERR,src,script,,Are assertions used in non-test code?,used;not_used*
 ERR-09,ERR,src,model,,"How are resources such as files and sockets released? (scoped = with, RAII, defer, using)",scoped_construct;explicit_finally;manual_unguarded
 TYP-01,TYP,src,script,,How much of the code has type annotations?,all_signatures;public_only;sporadic;none*
-TYP-02,TYP,src,model,,Is there mutable global state?,present;absent*
+TYP-02,TYP,src,script,,Is there mutable global state?,present;absent*
 TYP-03,TYP,src,model,,"How is structured data carried? (typed record = dataclass, struct, record)",typed_records;string_keyed_maps;tuples
 TYP-04,TYP,src,model,,How is a missing value represented?,optional_type;sentinel_value;exception
 TYP-05,TYP,src,model,,Is immutability marked with const or final or readonly or frozen?,marked;not_marked*
-TYP-06,TYP,src,model,,How are fixed sets of values represented?,enums;string_or_int_literals
+TYP-06,TYP,src,script,,How are fixed sets of values represented?,enums;string_or_int_literals
 TYP-07,TYP,src,model,,How are collections transformed?,comprehensions_or_map_filter;explicit_loops
-TYP-08,TYP,src,model,,How are strings built?,interpolation;format_call;concatenation
+TYP-08,TYP,src,script,,How are strings built?,interpolation;format_call;concatenation
 TYP-09,TYP,src,model,,How are file paths handled?,path_objects;string_operations
-TYP-10,TYP,src,model,,Which concurrency model is used?,async_await;threads;processes
-DEP-01,DEP,src,model,,Which import form is used?,absolute;relative;wildcard
+TYP-10,TYP,src,script,,Which concurrency model is used?,async_await;threads;processes
+DEP-01,DEP,src,script,,Which import form is used?,absolute;relative;wildcard
 DEP-02,DEP,src,model,,Where does configuration come from?,environment;config_file;cli_arguments;hard_coded
 DEP-03,DEP,src,model,,How is a module's public interface marked?,explicit_export_list;everything_public*
-DEP-04,DEP,src,model,,How are external commands run?,library_api;argument_list;shell_string
-DEP-05,DEP,any,script,,How are dependency versions pinned?,exact;range;unpinned
+DEP-04,DEP,src,script,,How are external commands run?,library_api;argument_list;shell_string
+DEP-05,DEP,repo,script,,How are dependency versions pinned?,exact;range;unpinned
 TST-01,TST,test,script,,Where do tests live?,separate_tree;beside_source;in_source_file
 TST-02,TST,test,model,,Is an arrange-act-assert structure visible?,visible;not_visible*
 TST-03,TST,test,model,,Where does test data come from?,fixtures_or_factories;inline_literals;external_files
 TST-04,TST,test,model,,How are dependencies replaced in tests?,mock_library;handwritten_fakes;real_dependencies
 TST-05,TST,test,model,,How many behaviours does one test check?,one;several
-TST-06,TST,test,model,,Are table-driven or parametrised tests used?,used;not_used*
+TST-06,TST,test,script,,Are table-driven or parametrised tests used?,used;not_used*
 SEC-01,SEC,src,model,,Where do secrets and credentials come from?,environment_or_secret_store;literal_in_code
 SEC-02,SEC,src,model,,How is untrusted input checked?,schema_or_validator;manual_checks;unchecked
 SEC-03,SEC,src,model,,"Are dangerous primitives used (eval, shell strings, unsafe deserialisation, string-built SQL, unbounded copies)?",used_with_justification;used_without_justification;not_used*
 SEC-04,SEC,src,model,,How is cryptography done?,high_level_library;low_level_primitives;hand_rolled
 SEC-05,SEC,src,model,,Are lengths and bounds checked before buffer or index operations?,checked;not_checked
-SEC-06,SEC,any,model,,"Do lint or safety suppressions (noqa, nolint, unsafe, type: ignore) carry a reason?",with_reason;without_reason;no_suppressions*
+SEC-06,SEC,any,script,,"Do lint or safety suppressions (noqa, nolint, unsafe, type: ignore) carry a reason?",with_reason;without_reason;no_suppressions*
 ARC-01,ARC,outline,model,,How is the top level of the repo organised?,by_layer;by_feature;flat
 ARC-02,ARC,outline,model,,Where do shared helpers live?,central_common_module;repeated_per_module;none*
 ARC-03,ARC,outline,model,,Where do configuration and constants live?,dedicated_module;scattered
 ARC-04,ARC,outline,model,,How are boundaries between modules expressed?,interfaces_or_protocols;concrete_types_only
 ARC-05,ARC,outline,model,,Do imports run in one direction between layers?,one_direction;circular_or_mixed
+GO-01,NAM,any,script,go,"How are initialisms such as ID, URL and HTTP written inside a name?",all_capitals;title_case
+GO-02,NAM,src,script,go,How are method receivers named?,one_or_two_letters;longer_word;self_or_this
+GO-03,ERR,src,script,go,"When an error is handed to the caller, is context added?",wrapped_with_w;formatted_without_w;returned_as_is
+GO-04,ERR,src,script,go,How is an error compared with a known error?,errors_is_or_as;direct_comparison
+GO-05,ERR,src,script,go,Does non-test code call panic?,panics;no_panic
+GO-06,STR,any,script,go,Where does a context.Context go?,first_parameter;later_parameter;stored_in_struct
+GO-07,STR,any,script,go,Do functions name their results?,named_results;unnamed_results
+GO-08,STR,src,script,go,Does a file have an init function?,init_function;no_init
+GO-09,TYP,any,script,go,How is the empty interface written?,any;interface_braces
+GO-10,ERR,src,script,go,Which logging package is imported?,slog;standard_log;zap;logrus;zerolog;klog;other_library
+GO-11,TYP,src,script,go,How does a file that starts goroutines wait for them?,errgroup;wait_group;not_waited_in_file
+GO-12,SEC,src,script,go,Does a file import unsafe or cgo?,unsafe;cgo;neither
+GO-13,TST,test,script,go,Which package do test files declare?,same_package;external_test_package
+GO-14,TST,test,script,go,Which assertion library do tests import?,testing_only;testify;go_cmp;other_library
+GO-15,TST,test,script,go,How are test functions named?,TestName;TestName_Case
+GO-16,DEP,repo,script,go,Are dependencies vendored into the repository?,vendored;not_vendored
+GO-17,DEP,repo,script,go,Does go.mod replace a module?,replace_used;no_replace
+RS-01,ERR,src,script,rust,Does non-test code call unwrap or expect on a Result or an Option?,unwrap;expect;neither*
+RS-02,ERR,src,script,rust,Which macros that panic does non-test code call?,panic;unreachable;todo_or_unimplemented;none*
+RS-03,ERR,src,script,rust,Which error type do fallible functions return?,own_error_type;library_error;anyhow_or_eyre;boxed_dyn_error;std_error;string_or_unit
+RS-04,ERR,repo,script,rust,How does an error type get its Error implementation?,derive_macro;manual_impl
+RS-05,ERR,src,script,rust,Which logging crate is used?,log;tracing;slog;other_library
+RS-06,SEC,src,script,rust,Does a file hold unsafe code or declare foreign functions?,unsafe_code;ffi;neither*
+RS-07,SEC,repo,script,rust,Does a crate set the unsafe_code lint?,forbid;deny;not_set*
+RS-08,DOC,src,script,rust,Does the documentation of a public unsafe function have a Safety section?,safety_section;no_safety_section
+RS-09,DOC,src,script,rust,Does the documentation of a public function that returns a Result have an Errors section?,errors_section;no_errors_section
+RS-10,DOC,src,script,rust,How many documented public functions show an example?,all_or_nearly_all;some;none*
+RS-11,DOC,repo,script,rust,Does a crate set the missing_docs lint?,deny_or_forbid;warn;not_set*
+RS-12,STR,repo,script,rust,Which clippy lint group does a crate turn on?,pedantic;all;not_set*
+RS-13,STR,repo,script,rust,Where is a module that has submodules kept?,mod_rs;named_file
+RS-14,STR,src,script,rust,"In the return type of a method, is the type written as Self or by its name?",self_keyword;type_name
+RS-15,TYP,src,script,rust,How many public types implement Debug?,all_or_nearly_all;some;none*
+RS-16,TYP,src,script,rust,How is a number converted to another numeric type?,as_cast;from_or_try_from
+RS-17,TYP,src,script,rust,How does a string literal become a String?,to_string;to_owned;string_from;into
+RS-18,TYP,any,script,rust,Which async runtime is used?,tokio;async_std;smol;other_runtime
+RS-19,DEP,src,script,rust,How are several items from one module imported?,nested_braces;one_use_per_item
+RS-20,DEP,repo,script,rust,Is Cargo.lock kept in the repository?,committed;not_committed
+RS-21,DEP,repo,script,rust,Which edition does a package declare?,edition_2015;edition_2018;edition_2021;edition_2024
+RS-22,DEP,repo,script,rust,Does a package declare its minimum Rust version?,declared;not_declared*
+RS-23,TST,test,script,rust,How are test functions named?,test_prefix;no_prefix
+RS-24,TST,test,script,rust,How does a test deal with a Result?,returns_result;unwrap_or_expect
+RS-25,TST,test,script,rust,Which libraries do tests use beyond the built-in harness?,built_in_only;proptest_or_quickcheck;rstest_or_test_case;other_library
+C-01,STR,any,script,c,How is a header protected against being included twice?,ifndef_guard;pragma_once;no_guard*
+C-02,ERR,src,script,c,"Is goto used, and where does it jump?",cleanup_label;other_jumps;not_used*
+C-03,SEC,src,script,c,"Are the unbounded string functions such as strcpy, strcat, sprintf and gets called?",unbounded;bounded_only;neither*
+C-04,SEC,src,script,c,"Is the result of malloc, calloc, realloc or strdup checked before it is used?",checked;not_checked
+C-05,SEC,src,script,c,Where is the result of realloc stored?,temporary;same_pointer
+C-06,SEC,src,script,c,How is the size of an array allocation computed?,calloc_or_reallocarray;multiplied_in_malloc
+C-07,TYP,src,script,c,Which types carry integers of a fixed size?,stdint;own_typedefs;plain_types
+C-08,TYP,src,script,c,"Which type do sizes, lengths and counts have?",size_t;signed_int;unsigned_int
+C-09,STR,src,script,c,Are functions that only their own file uses declared static?,static;not_static
+C-10,TYP,src,script,c,Is a struct given a typedef name or used by its tag?,typedef;tag_only
+C-11,STR,src,script,c,Are small helpers written as function-like macros or as static inline functions?,function_like_macros;static_inline
+C-12,DOC,any,script,c,Which comment form is used?,block_comments;line_comments
+C-13,SEC,src,script,c,How are numbers read from strings?,strtol_family;atoi_family;sscanf
+C-14,SEC,src,script,c,Is the format argument of printf-style calls always a string literal?,literal_only;variable_format
+C-15,STR,src,script,c,Does a switch statement have a default label?,default_present;default_missing
+C-16,STR,src,script,c,"Are the bodies of if, else, for and while put in braces?",braced;unbraced
+C-17,STR,src,script,c,Where does the brace that opens a function body go?,own_line;same_line
+C-18,STR,any,script,c,Where does the * of a pointer declaration stand?,next_to_name;next_to_type;spaced
+C-19,STR,src,script,c,What does sizeof name in an allocation size?,the_object;the_type
+C-20,STR,src,script,c,Is the result of malloc cast to a pointer type?,cast;not_cast
+C-21,STR,src,script,c,Where are local variables declared?,top_of_block;after_statements;in_for_header
+C-22,TST,test,script,c,Which test framework do C tests use?,unity;cmocka;check;criterion;cunit;other_library;own_macros_or_assert
+C-23,SEC,src,script,c,Are alloca or variable-length arrays used?,used;not_used*
+C-24,ERR,src,script,c,What does a function return to report failure?,minus_one;negative_errno;error_code_constant;null_pointer
+CPP-01,STR,any,script,cpp,How is a header protected against being included twice?,ifndef_guard;pragma_once;no_guard*
+CPP-02,DEP,src,script,cpp,Where is a whole namespace brought in with using namespace?,in_headers;in_source_files;not_used*
+CPP-03,SEC,src,script,cpp,How is an object made on the heap owned?,smart_pointers;new_and_delete
+CPP-04,STR,src,script,cpp,Does a method that overrides a base class method say override or final?,marked;not_marked
+CPP-05,STR,src,script,cpp,Is a constructor that converts one value into its class marked explicit?,explicit;implicit
+CPP-06,TYP,src,script,cpp,Are enumerations scoped with enum class?,enum_class;plain_enum
+CPP-07,STR,src,script,cpp,How is a function that only its own source file uses kept internal?,anonymous_namespace;static;not_internal
+CPP-08,TYP,src,script,cpp,How is a null pointer written?,nullptr;NULL
+CPP-09,TYP,src,script,cpp,How are casts written?,named_casts;c_style_casts
+CPP-10,TYP,any,script,cpp,How is a type alias written?,using;typedef
+CPP-11,TST,test,script,cpp,Which test framework do C++ tests use?,googletest;catch2;doctest;boost_test;other_library;own_macros_or_assert
+CPP-12,TYP,src,script,cpp,Is a method that only reads its object marked const?,const;not_const
+CPP-13,DEP,any,script,cpp,"Is a C standard header included by its C++ name, such as <cstdio>, or its C name, such as <stdio.h>?",cpp_names;c_names
+CPP-14,SEC,src,script,cpp,"Are the unbounded string functions such as strcpy, strcat, sprintf and gets called?",unbounded;bounded_only;neither*
+CPP-15,TYP,src,script,cpp,"Is a constant a #define, or a const or constexpr variable?",constexpr_or_const;define_macros

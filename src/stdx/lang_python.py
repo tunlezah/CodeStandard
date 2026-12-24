@@ -5,7 +5,7 @@ import io
 import tokenize
 from collections import Counter
 
-from .util import est_tokens, name_case, window_chunks
+from .util import est_tokens, k_prefixed, name_case, split_lines, window_chunks
 
 # question ids this module answers without a model
 MEASURED = {"NAM-01", "NAM-02", "NAM-03", "NAM-04", "DOC-01", "TYP-01", "DEP-05"}
@@ -94,6 +94,7 @@ def measure_python(text):
                 continue
             case = name_case(target.id)
             option = "UPPER_SNAKE" if case == "UPPER_SNAKE" else "other" if case == "other" else "same_as_variables"
+            option = "kPascalCase" if k_prefixed(target.id) else option
             see("NAM-04", option, node.lineno, target.id)
 
     answers = []
@@ -152,7 +153,7 @@ def chunk_python(text, max_tokens):
     Returns (header_end, spans). The header is the leading docstring and imports, capped at
     60 lines; it is shown again above every later chunk so each chunk reads on its own.
     """
-    lines = text.splitlines()
+    lines = split_lines(text)
     try:
         body = ast.parse(text).body
     except (SyntaxError, ValueError):
@@ -190,7 +191,7 @@ def chunk_python(text, max_tokens):
 
 def mask_python(text):
     """Return the file's lines with comments and string contents blanked out, same line count."""
-    lines = text.splitlines()
+    lines = split_lines(text)
     grid = [list(line) for line in lines]
     hidden = {tokenize.COMMENT, tokenize.STRING}
     for name in ("FSTRING_MIDDLE",):

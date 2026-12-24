@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import in_scope, load_inventories
-from .lang_python import chunk_python
+from .languages import chunk, has_inner_tests, test_spans
 from .measure import is_script_measured
 from .model import check_fits, model_fingerprint
 from .prompts import render_observe
@@ -19,6 +19,7 @@ from .util import (
     safe_read_text,
     sha256_file,
     short_hash,
+    split_lines,
     window_chunks,
     write_jsonl,
     write_text,
@@ -27,7 +28,7 @@ from .util import (
 GROUP_APPLIES = {
     "src": ("src", "any"),
     "test": ("test", "any"),
-    "doc": ("src", "test", "any"),
+    "doc": ("src", "test", "any", "repo"),
     "outline": ("outline",),
 }
 
@@ -74,8 +75,20 @@ def sample_files(ctx, inv, lang):
     return [chosen[path] for path in sorted(chosen)]
 
 
+def pick_chunks(spans, limit, seed):
+    """Return the chunks of one file that are read: the first, and a seeded choice of the others, in order."""
+    rest = spans[1:]
+    random.Random(seed).shuffle(rest)
+    return spans[:1] + sorted(rest[: limit - 1])
+
+
 def units_for_file(ctx, inv, f, round2):
-    """One unit for a small file; up to max_chunks_per_file units for a large one."""
+    """One unit for a small file; up to max_chunks_per_file units for a large one.
+
+    A test module written inside a source file becomes units of its own with the role 'test', so
+    the questions about tests are asked of it and the questions about source code are not. Such a
+    file gives up to max_chunks_per_file units of each kind.
+    """
     call, seed = ctx.cfg["call"], ctx.cfg["seed"]
     base = {
         "repo": inv["repo"],
@@ -88,26 +101,46 @@ def units_for_file(ctx, inv, f, round2):
         "round2": round2,
     }
 
-    def unit(start, end, header_end, tokens):
+    def unit(start, end, header_end, tokens, role):
         unit_id = "u-" + short_hash(inv["repo"], f["path"], start, end, f["sha256"])
-        return {**base, "unit_id": unit_id, "start": start, "end": end, "header_end": header_end, "tokens": tokens}
+        return {
+            **base,
+            "role": role,
+            "unit_id": unit_id,
+            "start": start,
+            "end": end,
+            "header_end": header_end,
+            "tokens": tokens,
+        }
 
-    if f["tokens"] <= call["max_unit_tokens"]:
-        return [unit(1, f["lines"], 0, f["tokens"])]
-    text = safe_read_text(inv["path"], f["path"]) or ""
-    lines = text.splitlines()
-    if f["lang"] == "python":
-        header_end, spans = chunk_python(text, call["max_unit_tokens"])
-    else:
-        header_end, spans = 0, window_chunks(lines, call["max_unit_tokens"])
-    keep = spans[:1]
-    rest = spans[1:]
-    random.Random(f"{seed}:{inv['repo']}:{f['path']}:chunks").shuffle(rest)
-    keep += sorted(rest[: ctx.cfg["sample"]["max_chunks_per_file"] - 1])
+    text, inner = None, []
+    if f["role"] != "test" and has_inner_tests(f["lang"]):
+        text = safe_read_text(inv["path"], f["path"]) or ""
+        inner = test_spans(f["lang"], text)
+    if f["tokens"] <= call["max_unit_tokens"] and not inner:
+        return [unit(1, f["lines"], 0, f["tokens"], f["role"])]
+    if text is None:
+        text = safe_read_text(inv["path"], f["path"]) or ""
+    lines = split_lines(text)
+    header_end, spans = chunk(f["lang"], text, call["max_unit_tokens"]) or (
+        0,
+        window_chunks(lines, call["max_unit_tokens"]),
+    )
+
+    def is_test(span):
+        """True when every line of the chunk that is not blank lies inside a test module."""
+        rows = [n for n in range(span[0], span[1] + 1) if lines[n - 1].strip()]
+        return bool(rows) and all(any(first <= n <= last for first, last in inner) for n in rows)
+
+    limit, chunk_seed = ctx.cfg["sample"]["max_chunks_per_file"], f"{seed}:{inv['repo']}:{f['path']}:chunks"
+    tests = [span for span in spans if is_test(span)]
+    keep = pick_chunks([span for span in spans if span not in tests], limit, chunk_seed)
+    keep += pick_chunks(tests, limit, chunk_seed + ":tests")
     out = []
-    for start, end in keep:
+    for start, end in sorted(keep):
         shown = lines[start - 1 : end] + (lines[:header_end] if start > header_end else [])
-        out.append(unit(start, end, header_end if start > header_end else 0, est_tokens("\n".join(shown))))
+        role = "test" if (start, end) in tests else f["role"]
+        out.append(unit(start, end, header_end if start > header_end else 0, est_tokens("\n".join(shown)), role))
     return out
 
 
@@ -140,7 +173,7 @@ def build_units(ctx, inventories, languages):
                     "areas": [],
                     "round2": False,
                     "start": 1,
-                    "end": len(text.splitlines()),
+                    "end": len(split_lines(text)),
                     "header_end": 0,
                     "tokens": est_tokens(text),
                 }
@@ -169,8 +202,12 @@ def make_batches(units, call):
             yield key, current
 
 
-def questions_for(ctx, lang, group, lens, round_):
-    """Questions one call asks: right lens, right round, right unit kind, and not already script-measured."""
+def questions_for(ctx, lang, group, lens, round_, present=None):
+    """Questions one call asks: right lens, right round, right unit kind, and not already script-measured.
+
+    present names the languages the run reads. A document is asked a language pack's questions only
+    when the run reads that language: a Python team's contributor guide states no Go rules.
+    """
     out = []
     for q in ctx.questions:
         promoted = q["id"].startswith("X-")
@@ -179,7 +216,7 @@ def questions_for(ctx, lang, group, lens, round_):
         if q["applies_to"] not in GROUP_APPLIES[group]:
             continue
         if group == "doc":
-            if promoted:
+            if promoted or (q["lang"] and present is not None and q["lang"] not in present):
                 continue
         elif (q["lang"] and q["lang"] != lang) or is_script_measured(q, lang):
             continue
@@ -193,10 +230,11 @@ def make_calls(ctx, units, round_):
         *(ctx.prompt(n) for n in ("observe_system", "observe_user", "observe_closing_code", "observe_closing_doc"))
     )
     asked_of = model_fingerprint(ctx.cfg)
+    present = {unit["lang"] for unit in units}
     calls = []
     for (repo, lang, group), batch in make_batches(units, call_cfg):
         for lens in ctx.cfg["lenses"]:
-            questions = questions_for(ctx, lang, group, lens, round_)
+            questions = questions_for(ctx, lang, group, lens, round_, present)
             step = call_cfg["max_questions"]
             for i in range(0, len(questions), step):
                 asked = questions[i : i + step]

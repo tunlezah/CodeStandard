@@ -3,18 +3,22 @@
 import contextlib
 import io
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from stdx.cli import EXIT_CHECKPOINT, EXIT_MODEL_FAILURE, EXIT_WAITING, main
-from stdx.config import PACKAGE_DIR
+from stdx.config import PACKAGE_DIR, load_questions
 from stdx.evaluation import evaluate_cases, load_cases
 from stdx.mock import MockModel
+from stdx.policy import conform, validate_policy
 from stdx.stability import compare_runs
 from stdx.util import read_json, read_jsonl, read_text, write_json
 
@@ -28,11 +32,39 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         shutil.copytree(DEMO / "repos", self.tmp / "repos")
         shutil.copy(DEMO / "stdx.toml", self.tmp / "stdx.toml")
+        shutil.copy(DEMO / "avoid_seeds.csv", self.tmp / "avoid_seeds.csv")
         self.config = str(self.tmp / "stdx.toml")
         self.work = self.tmp / "work"
 
     def run_cli(self, *args):
         return main(["--config", self.config, *args])
+
+    def test_a_run_whose_config_names_no_seed_list_publishes_no_seeded_ban(self):
+        base = read_text(self.config)
+        Path(self.config).write_text("".join(line for line in base.splitlines(True) if "avoid_seeds" not in line))
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        standard = read_text(self.work / "out" / "CODING_STANDARD.md")
+        self.assertNotIn("Example seed", standard)
+        self.assertNotIn("eval or exec on dynamic input", standard)
+        self.assertEqual(read_json(self.work / "out" / "manifest.json")["avoid_seeds_sha256"], "")
+        self.assertEqual(self.run_cli("check"), 0)
+
+    def test_the_decisions_template_holds_each_decision_ready_to_fill_in(self):
+        self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
+        template = read_text(self.work / "checkpoints" / "decisions.template.toml")
+        self.assertEqual(tomllib.loads(template), {})  # copied as it is, it decides nothing
+        decided = re.sub(r"(?m)^# (?=\[|\w+ = )", "", template)
+        self.assertEqual(sorted(tomllib.loads(decided)), ["avoid", "declared", "rules"])
+        decisions = self.work / "checkpoints" / "decisions.toml"
+        decisions.write_text(decided)
+        with self.assertRaises(SystemExit) as stop:
+            self.run_cli("render")
+        options = "options are: logging_framework, print_statements, custom_wrapper"
+        self.assertIn(f'[rules."python:ERR-05"] winner = "CHOOSE" is not an option; {options}', str(stop.exception))
+        decided = decided.replace('"CHOOSE"', '"some"', 1).replace('winner = "CHOOSE"', 'winner = "logging_framework"')
+        decisions.write_text(decided.replace('resolution = "CHOOSE"', 'resolution = "update rule"'))
+        self.assertEqual(self.run_cli("render"), 0)
+        self.assertIn("#### ERR-05", read_text(self.work / "out" / "CODING_STANDARD.md"))
 
     def test_full_run_produces_a_checked_standard(self):
         self.assertEqual(self.run_cli("run-all", "--no-checkpoints"), 0)
@@ -68,6 +100,9 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(retry["evidence_share"], round(retry["files_with_evidence"] / retry["files_asked"], 3))
         self.assertNotIn("of 0 asked files", standard)
         self.assertEqual(self.run_cli("check"), 0)
+        # nobody is asked another language's questions, not even the contributor guides
+        asked = {q for call in read_jsonl(self.work / "plan" / "calls.jsonl") for q in call["qids"]}
+        self.assertEqual({q for q in asked if q.startswith("GO-")}, set())
         manifest = read_json(self.work / "out" / "manifest.json")
         self.assertEqual([r["name"] for r in manifest["repos"]], ["alpha", "beta", "gamma", "poc"])
 
@@ -204,7 +239,7 @@ class PipelineTest(unittest.TestCase):
         packaged = read_text(PACKAGE_DIR / "data" / "questions.csv")
         bank.write_text(packaged.replace("How broad are catch blocks?", "How wide are catch blocks?"))
         base = read_text(self.config)
-        Path(self.config).write_text(base + f'[paths]\nquestions = "{bank.as_posix()}"\n')
+        Path(self.config).write_text(base.replace("[paths]\n", f'[paths]\nquestions = "{bank.as_posix()}"\n'))
         reworded = self.planned_calls()
         changed = {qids for qids in before if before[qids] != reworded[qids]}
         self.assertTrue(changed)
@@ -296,7 +331,8 @@ class PipelineTest(unittest.TestCase):
         prompts = self.tmp / "prompts"
         shutil.copytree(PACKAGE_DIR / "prompts", prompts)
         (prompts / "observe_user.txt").write_text("Describe the code.\n")
-        Path(self.config).write_text(read_text(self.config) + f'\n[paths]\nprompts_dir = "{prompts.as_posix()}"\n')
+        base = read_text(self.config)
+        Path(self.config).write_text(base.replace("[paths]\n", f'[paths]\nprompts_dir = "{prompts.as_posix()}"\n'))
         for stage in ("inventory", "measure", "plan"):
             self.run_cli(stage)
         self.assertEqual(self.run_cli("observe-r1"), EXIT_MODEL_FAILURE)
@@ -391,6 +427,172 @@ class PipelineTest(unittest.TestCase):
         with contextlib.redirect_stdout(printed):
             self.assertEqual(main(["seed-compare", "--workdirs", str(self.work), str(work2)]), 0)
         self.assertIn("python:NAM-01 | majority/snake_case, majority/snake_case | yes", printed.getvalue())
+
+
+BANK = load_questions([PACKAGE_DIR / "data" / "questions.csv"])
+TARGET = {
+    "include/sensor.h": "int readSensor(int port);\nint read_value(int port);\n",
+    "src/sensor.c": (
+        '#include "sensor.h"\n\nint readSensor(int port) {\n    return port * 2;\n}\n\n'
+        "int read_value(int port) {\n    return port + 1;\n}\n"
+    ),
+    "src/shape.cpp": (
+        "class Shape {\npublic:\n    virtual ~Shape() = default;\n    virtual int area() const = 0;\n};\n\n"
+        "class Square : public Shape {\npublic:\n    explicit Square(int side) : side_(side) {}\n"
+        "    int area() const override { return side_ * side_; }\nprivate:\n    int side_;\n};\n\n"
+        "int total() {\n    Shape *shape = new Square(2);\n    int result = shape->area();\n"
+        "    delete shape;\n    return result;\n}\n"
+    ),
+    "src/main.go": "package main\n\nfunc ReadSensor(port int) int {\n\treturn port\n}\n",
+    "src/gen_table.c": "/* Generated by tablegen. DO NOT EDIT. */\nint lookupTable(int key) {\n    return key;\n}\n",
+    "third_party/vendored.c": "int vendorCall(int key) {\n    return key;\n}\n",
+}
+
+
+def approved(rule_id, enforcement, exceptions=(), **applicability):
+    """Return an owner-accepted policy rule for the language its id names."""
+    return {
+        "id": rule_id, "decision": "accept", "owner": "lead", "rationale": "agreed", "strength": "must",
+        "statement": "Follow the house practice.", "exceptions": list(exceptions), "evidence": [],
+        "applicability": {"languages": [rule_id.split(":")[0]], "roles": [], "areas": [], **applicability},
+        "enforcement": enforcement,
+    }
+
+
+def measured(option, **params):
+    """Return the enforcement of a measured check that asks for the option."""
+    return {"type": "check", "check": "measured", "params": {"option": option, **params}}
+
+
+class ConformTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="stdx-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = self.tmp / "target"
+        for path, text in TARGET.items():
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text(text)
+
+    def findings(self, *rules, area_globs=None):
+        """Return conform's (advisories, findings) for the target repo under the given rules."""
+        policy = {"format_version": 1, "rules": list(rules)}
+        return conform(policy, self.repo, area_globs, BANK, ["**/third_party/**"])
+
+    def test_a_measured_check_reads_each_language_from_its_script_answers(self):
+        advisories, findings = self.findings(
+            approved("c:NAM-01", measured("snake_case")),
+            approved("c:C-01", measured("pragma_once")),
+            approved("cpp:CPP-03", measured("smart_pointers")),
+            approved("go:NAM-01", {"type": "advisory"}),
+        )
+        # an advisory rule for a language other than Python is reported when the repo has its files
+        self.assertEqual(advisories, ["go:NAM-01"])
+        # the generated file and the one under third_party are not read, and the Go file is not C
+        camel = "NAM-01 is camelCase at 'readSensor'; the rule accepts snake_case"
+        heap = "CPP-03 is new_and_delete at 'new'; the rule accepts smart_pointers"
+        self.assertEqual(
+            findings,
+            [
+                ("include/sensor.h", 1, "c:NAM-01", camel),
+                ("src/sensor.c", 3, "c:NAM-01", camel),
+                ("include/sensor.h", 0, "c:C-01", "C-01 is no_guard for this file; the rule accepts pragma_once"),
+                ("src/shape.cpp", 16, "cpp:CPP-03", heap),
+            ],
+        )
+
+    def test_the_ci_job_in_the_docs_prints_what_the_docs_show(self):
+        text = read_text(DEMO.parent.parent / "docs" / "offline-setup.md")
+        job = text.split("```yaml\nconform:\n", 1)[1].split("```", 1)[0]
+        command = " ".join(line.strip() for line in job.split("- >\n", 1)[1].splitlines())
+        shown = text.split("```text\n", 1)[1].split("```", 1)[0]
+        standard = self.tmp / "standard"
+        write_json(standard / "policy" / "rules.json", {"format_version": 1, "rules": [
+            approved("c:NAM-01", measured("snake_case"))]})
+        (standard / "stdx.toml").write_text('[[repos]]\nname = "service"\npath = "service"\n')
+        command = command.replace("/opt/standard", str(standard)).replace("$CI_PROJECT_DIR", str(self.repo))
+        words = shlex.split(command)
+        self.assertEqual(words[:2], ["python3", "/opt/stdx/bin/stdx"])
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            self.assertEqual(main(words[2:]), 1)
+        self.assertEqual(printed.getvalue(), shown)
+
+    def test_a_measured_check_takes_other_options_exceptions_and_areas(self):
+        # Shape has no base class, which the question counts as an answer of its own
+        _, findings = self.findings(approved("cpp:STR-02", measured("one_level")))
+        message = "STR-02 is none at 'Shape'; the rule accepts one_level"
+        self.assertEqual(findings, [("src/shape.cpp", 1, "cpp:STR-02", message)])
+        self.assertEqual(self.findings(approved("cpp:STR-02", measured("one_level", accept=["none"]))), ([], []))
+        headers = [{"path_glob": "include/**", "why": "the public API keeps its names"}]
+        _, findings = self.findings(approved("c:NAM-01", measured("snake_case"), headers))
+        self.assertEqual([finding[:2] for finding in findings], [("src/sensor.c", 3)])
+        rule = approved("c:NAM-01", measured("snake_case"), areas=["api"])
+        _, findings = self.findings(rule, area_globs={"api": ["include/**"]})
+        self.assertEqual([finding[:2] for finding in findings], [("include/sensor.h", 1)])
+
+    def test_a_measured_check_needs_a_question_a_script_answers(self):
+        problems = validate_policy(
+            {
+                "format_version": 1,
+                "rules": [
+                    approved("c:NAM-01", measured("snake")),
+                    approved("go:CPP-03", measured("smart_pointers")),
+                    approved("c:NAM-02", {"type": "check", "check": "measured"}),
+                    approved("SEC-01", measured("environment_or_secret_store", question="SEC-01"), languages=[]),
+                    approved("c:XYZ-99", measured("yes")),
+                ],
+            },
+            BANK,
+        )
+        self.assertEqual(len(problems), 5)
+        options = "['snake_case', 'camelCase', 'PascalCase', 'other']"
+        self.assertIn(f"are not options of NAM-01; choose from {options}", problems[0])
+        self.assertIn("CPP-03 answered by script, and it is not in ['go']; drop those languages", problems[1])
+        self.assertIn('params.option must name the option the rule asks for, as in "params"', problems[2])
+        self.assertIn("SEC-01 answered by script, and a model answers it; make it advisory", problems[3])
+        self.assertIn("params.question XYZ-99 is not in the question bank", problems[4])
+        with self.assertRaises(SystemExit) as stop:
+            self.findings(approved("c:NAM-01", measured("snake")))
+        self.assertIn("policy rule c:NAM-01: params options ['snake']", str(stop.exception))
+
+    def test_the_conform_command_blocks_on_a_measured_check(self):
+        config = self.tmp / "stdx.toml"
+        config.write_text(f'workdir = "{(self.tmp / "work").as_posix()}"\n[[repos]]\nname = "a"\npath = "target"\n')
+        rules = self.tmp / "work" / "policy" / "rules.json"
+        write_json(rules, {"format_version": 1, "rules": [approved("c:NAM-01", measured("snake"))]})
+        with self.assertRaises(SystemExit) as stop:
+            main(["--config", str(config), "policy-check"])
+        self.assertIn("are not options of NAM-01", str(stop.exception))
+        write_json(rules, {"format_version": 1, "rules": [approved("c:NAM-01", measured("snake_case"))]})
+        self.assertEqual(main(["--config", str(config), "policy-check"]), 0)
+        self.assertEqual(main(["--config", str(config), "conform", "--target-repo", str(self.repo)]), 1)
+        (self.repo / "src" / "sensor.c").write_text("int read_sensor(int port) {\n    return port;\n}\n")
+        (self.repo / "include" / "sensor.h").write_text("int read_sensor(int port);\n")
+        self.assertEqual(main(["--config", str(config), "conform", "--target-repo", str(self.repo)]), 0)
+
+    def test_the_python_checks_skip_files_the_standard_was_not_built_from(self):
+        repo = self.tmp / "service"
+        files = {
+            "src/handler.py": "def read_sensor():\n    return 1\n",
+            ".venv/lib/site.py": "def readSensor():\n    return 1\n",
+            "src/service_pb2.py": "# Generated by the protocol buffer compiler.\ndef readSensor():\n    pass\n",
+        }
+        for path, text in files.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        rule = approved("python:NAM-01", {"type": "check", "check": "python_function_snake_case"})
+        self.assertEqual(conform({"format_version": 1, "rules": [rule]}, repo, None, BANK, ["**/.venv/**"]), ([], []))
+        (repo / "src" / "handler.py").write_text("def readSensor():\n    return 1\n")
+        _, findings = conform({"format_version": 1, "rules": [rule]}, repo, None, BANK, ["**/.venv/**"])
+        self.assertEqual([finding[:2] for finding in findings], [("src/handler.py", 1)])
+
+    def test_roles_are_read_from_the_path_inside_the_repo(self):
+        repo = self.tmp / "tests" / "service"
+        (repo / "src").mkdir(parents=True)
+        (repo / "src" / "handler.py").write_text("def readSensor():\n    return 1\n")
+        rule = approved("python:NAM-01", {"type": "check", "check": "python_function_snake_case"}, roles=["src"])
+        _, findings = conform({"format_version": 1, "rules": [rule]}, repo)
+        self.assertEqual(findings, [("src/handler.py", 1, "python:NAM-01", "function 'readSensor' is not snake_case")])
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed")

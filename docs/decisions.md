@@ -29,7 +29,7 @@ Notes:
 | Thresholds | 70% follows, 80% consensus, over 50% majority, 10 files minimum, 3 files per voting repo, 20% answer coverage | You have 2 or 3 repos: read every majority as an open decision. |
 | Sample areas | None | Some code must not be missed: add path globs under `[areas]` (auth, persistence, API). |
 | Language packs | Core bank only | You want idiom-level rules: add rows with a `lang` value to `questions.csv`. |
-| Avoid seeds | Five examples | You have banned-API lists or linter "disallow" rules: put them in your own `avoid_seeds.csv`. |
+| Avoid seeds | None | You have banned-API lists or linter "disallow" rules: put them in your own `avoid_seeds.csv` and name it in `paths.avoid_seeds`. `examples/demo/avoid_seeds.csv` shows the columns. |
 | Call size | 30k tokens, 6 files, 12 questions | The pilot shows a better setting. |
 | Round 2 | Half the sample | Budget is tight: set `round2_fraction = 0`. Discovered practices are then listed without counts. |
 

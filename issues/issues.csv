@@ -25,7 +25,9 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** pilot, prompts
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P2] Mask comments and strings for C-like languages in the avoid search,"**Priority:** 2
+[P2] Mask comments and strings for C-like languages in the avoid search,"**Status.** Done for C, C++, Go and Rust, with `stdx.lexing`. Java, JavaScript, TypeScript and C# have no lexer yet.
+
+**Priority:** 2
 
 **Why.** Outside Python only whole-line comments are skipped, so a pattern can match inside a string or a trailing comment.
 
@@ -62,19 +64,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Done when.** The bank loads, 'stdx plan --dry-run' on the demo shows the new ids in calls, and tests pass.
 
 **Suggested labels:** question-bank, language
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P2] Write a C language pack of 10 to 15 questions,"**Priority:** 2
-
-**Why.** Same as the Python pack. For a security team the C pack should lean on memory safety habits.
-
-**Files.** src/stdx/data/questions.csv
-
-**Do.** Add rows with ids C-01 onward, lang=c. Candidates: header guard style, error return convention, goto for cleanup, const correctness, size_t use, bounded string functions, integer overflow checks, static for internal linkage.
-
-**Done when.** The bank loads and the C end-to-end test asks the new questions.
-
-**Suggested labels:** question-bank, language, security
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P3] Map linter and formatter rules to questions,"**Priority:** 3
@@ -159,7 +148,7 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 
 **Why.** Line regexes miss constructs that span lines.
 
-**Files.** src/stdx/avoid.py, src/stdx/data/avoid_seeds.csv
+**Files.** src/stdx/avoid.py, examples/demo/avoid_seeds.csv
 
 **Do.** Add an optional 'engine' column to the seed file (regex, semgrep, ast-grep). If the engine's binary is on PATH use it, else mark the seed 'not searched: engine missing'.
 
@@ -222,22 +211,9 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** product, governance
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P4] CI job that checks a repo against the agreed standard,"**Status.** Partly done: `stdx conform` runs two Python checks named by owner-approved rules. Open: checks derived from script-measured rules, other languages, a CI example, and item 46.
+[P4] Import graph for languages other than Python,"**Status.** Partly done: Go packages, resolved through `go.mod`; Rust module files; C and C++ modules, a source file with its headers, from `#include`. Open: Java, JavaScript and TypeScript.
 
 **Priority:** 4
-
-**Why.** Once a standard is approved, new code should be checked against the script-measured rules.
-
-**Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs
-
-**Do.** Add 'stdx conform --standard tallies.json --repo PATH' that runs stage 2 on one repo and reports files that break script-measured consensus rules. Exit non-zero above a configurable count.
-
-**Done when.** Test runs it on the demo's gamma repo and gets the NAM-01 files.
-
-**Suggested labels:** product, ci
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P4] Import graph for languages other than Python,"**Priority:** 4
 
 **Why.** Cycle detection and fan-in exist only for Python.
 
@@ -319,21 +295,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Done when.** Tests show that a nested-quantifier pattern is refused or timed out and never hangs, and that each file above gives an 'unparsed' entry and exit 0.
 
 **Suggested labels:** security, avoid, reliability
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P3] Fix Checkpoint B rendering and stop publishing example seeds,"**Status.** Partly done: decisions are checked and a decided rule is restated. Open: a decisions template beside `B_review.md`, and using the packaged seeds only when the config asks for them.
-
-**Priority:** 3
-
-**Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
-
-**Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py
-
-**Do.** Recompute the repo counts, the deviations and the example for the decided winner. Check decisions.toml when it is loaded: known rule ids, winners that are options of their question, known keys; on error name the file and the key. Write a decisions.toml template with the valid options beside B_review.md. Use the packaged seeds only when the config asks for them, as the demo config should.
-
-**Done when.** Tests show that a settled split lists the repos that follow and deviate from the chosen option, that an unknown winner is refused, and that a run with no seed file has no 'Example seed' row.
-
-**Suggested labels:** tally, render, avoid
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P3] Give notes stable ids and keep single declared rules,"**Priority:** 3
@@ -459,19 +420,6 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Suggested labels:** security
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-[P3] Make conform skip the paths the standard was not built from,"**Priority:** 3
-
-**Why.** 'stdx conform' checks every .py file under the target repo. A repo with a virtual environment or vendored code gets thousands of findings from code the team did not write, and exclude_globs is ignored.
-
-**Files.** src/stdx/policy.py, src/stdx/cli.py, tests/test_pipeline.py
-
-**Do.** Pass the configured exclude_globs to conform and skip matching paths, and skip files whose first lines mark them as generated, as inventory does.
-
-**Done when.** A test repo with a .venv directory holding a camelCase function reports no finding for it.
-
-**Suggested labels:** product, ci
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
 [P4] Write coding-agent rules an agent can follow,"**Priority:** 4
 
 **Why.** The generated AGENTS.md states each accepted rule as 'Observed: <question> - <option>', with escaped underscores, no example, no exceptions, no avoid list and no formatting or tooling facts. An owner has to edit dozens of JSON records by hand before anything is accepted. Item 42 asks for the machine-readable file; this item is about text an agent can act on.
@@ -483,18 +431,5 @@ Rules for this repo are in AGENTS.md: standard library only, tests with every ch
 **Done when.** The demo's generated AGENTS.md holds an imperative sentence and an example for each accepted rule and a list of avoided constructs, and a test accepts a rule through the command.
 
 **Suggested labels:** product, tooling
-
-Rules for this repo are in AGENTS.md: standard library only, tests with every change."
-"[P3] Add the GitLab files the documents describe, or correct the documents","**Priority:** 3
-
-**Why.** docs/offline-setup.md describes a .gitlab-ci.yml and issue and merge request templates under .gitlab/, and CONTRIBUTING.md asks for 'the template'. None of these files is in the repository. A GitHub Actions workflow now runs the three checks.
-
-**Files.** docs/offline-setup.md, CONTRIBUTING.md, new .gitlab-ci.yml and .gitlab/ if GitLab is the target
-
-**Do.** Decide where the project lives. For GitLab, add a .gitlab-ci.yml that runs the three checks from AGENTS.md and the two templates. Otherwise remove the GitLab steps from the documents.
-
-**Done when.** Every file the documents name exists, or the documents no longer name it.
-
-**Suggested labels:** docs, ci
 
 Rules for this repo are in AGENTS.md: standard library only, tests with every change."

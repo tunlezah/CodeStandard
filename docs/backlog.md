@@ -36,7 +36,9 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 3. Add a C and C++ measurer for naming questions
 
-- **Status:** Done. `src/stdx/lang_c.py` measures function, type and macro names for C and C++.
+- **Status:** Done. For C, `src/stdx/lang_c.py` measures NAM-01 to NAM-04 and DOC-01 from the declarations
+  `lang_cfamily.py` reads. For C++, `src/stdx/lang_cpp.py` measures function, type and macro names by
+  regular expressions.
 - **Priority:** 2
 - **Why.** NAM-01 to NAM-04 are script-measured only for Python. For C and C++ they go to the model, which costs calls and accuracy.
 - **Files.** src/stdx/measure.py, new src/stdx/lang_c.py, tests/test_measure.py
@@ -46,6 +48,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 4. Mask comments and strings for C-like languages in the avoid search
 
+- **Status:** Done for C, C++, Go and Rust, with `stdx.lexing`. Java, JavaScript, TypeScript and C# have no lexer yet.
 - **Priority:** 2
 - **Why.** Outside Python only whole-line comments are skipped, so a pattern can match inside a string or a trailing comment.
 - **Files.** src/stdx/avoid.py, new helper beside lang_python.mask_python, tests
@@ -73,6 +76,9 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 7. Write a C language pack of 10 to 15 questions
 
+- **Status:** Done, with 24 questions, C-01 to C-24, answered by `src/stdx/pack_c.py`. Of the candidates, const
+  correctness is not measured: whether a function writes through a pointer needs more than a reading of
+  declarations. Integer overflow is covered only where a size is multiplied inside `malloc` (C-06).
 - **Priority:** 2
 - **Why.** Same as the Python pack. For a security team the C pack should lean on memory safety habits.
 - **Files.** src/stdx/data/questions.csv
@@ -148,7 +154,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 - **Priority:** 3
 - **Why.** Line regexes miss constructs that span lines.
-- **Files.** src/stdx/avoid.py, src/stdx/data/avoid_seeds.csv
+- **Files.** src/stdx/avoid.py, examples/demo/avoid_seeds.csv
 - **Do.** Add an optional 'engine' column to the seed file (regex, semgrep, ast-grep). If the engine's binary is on PATH use it, else mark the seed 'not searched: engine missing'.
 - **Done when.** Tests pass with no engine installed; a seed using a missing engine is reported, not silently skipped.
 - **Labels:** avoid
@@ -192,7 +198,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 20. CI job that checks a repo against the agreed standard
 
-- **Status:** Partly done: `stdx conform` runs two Python checks named by owner-approved rules. Open: checks derived from script-measured rules, other languages, a CI example, and item 46.
+- **Status:** Done. `stdx conform` runs two Python checks named by owner-approved rules, and a `measured` check that holds the stage 2 script answers of every language to the option an approved rule asks for. Both read only the files inventory would put in scope. `docs/offline-setup.md` gives a GitLab job that runs it on each merge request, and a test runs that job's command. It fails on any finding rather than above a count: a rule the code cannot meet yet takes an exception or is made advisory.
 - **Priority:** 4
 - **Why.** Once a standard is approved, new code should be checked against the script-measured rules.
 - **Files.** new src/stdx/conform.py, .gitlab-ci.yml example in docs
@@ -202,6 +208,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 21. Import graph for languages other than Python
 
+- **Status:** Partly done: Go packages, resolved through `go.mod`; Rust module files; C and C++ modules, a source file with its headers, from `#include`. Open: Java, JavaScript and TypeScript.
 - **Priority:** 4
 - **Why.** Cycle detection and fan-in exist only for Python.
 - **Files.** src/stdx/measure.py
@@ -349,7 +356,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 36. Fix Checkpoint B rendering and stop publishing example seeds
 
-- **Status:** Partly done: decisions are checked and a decided rule is restated. Open: a decisions template beside `B_review.md`, and using the packaged seeds only when the config asks for them.
+- **Status:** Done. Decisions are checked and a decided rule is restated; a run reads a seed list only when `paths.avoid_seeds` names one, and the example list is the demo's; `checkpoints/decisions.template.toml` holds every Checkpoint B decision, commented out, with the values it takes.
 - **Priority:** 3
 - **Why.** A split settled in decisions.toml renders with a count of 0 repos and 0 files and no deviations. Overriding a majority keeps the old winner's counts and lists the repo that follows the new winner as deviating. The file is not checked, so a winner that is not an option becomes a rule. The packaged example seeds appear in the standard as 'Prohibited (declared)'.
 - **Files.** src/stdx/tally.py, src/stdx/render.py, src/stdx/avoid.py, src/stdx/cli.py, examples/demo/stdx.toml, docs/file-contracts.md, tests/test_tally.py, tests/test_pipeline.py
@@ -443,6 +450,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 46. Make conform skip the paths the standard was not built from
 
+- **Status:** Done. `stdx conform` reads only the code files inventory would put in scope: not those `exclude_globs` names, and not generated, minified, binary or large files.
 - **Priority:** 3
 - **Why.** 'stdx conform' checks every .py file under the target repo. A repo with a virtual environment or vendored code gets thousands of findings from code the team did not write, and exclude_globs is ignored.
 - **Files.** src/stdx/policy.py, src/stdx/cli.py, tests/test_pipeline.py
@@ -461,6 +469,7 @@ defects that review found and fixed are in the changelog; these items are what i
 
 ## 48. Add the GitLab files the documents describe, or correct the documents
 
+- **Status:** Done. `.gitlab-ci.yml` runs the three checks, `.gitlab/` holds an issue and a merge request template, and GitHub shows the same merge request template for a pull request. A test checks that each CI runs the checks `AGENTS.md` names and that every file the documents name exists.
 - **Priority:** 3
 - **Why.** docs/offline-setup.md describes a .gitlab-ci.yml and issue and merge request templates under .gitlab/, and CONTRIBUTING.md asks for 'the template'. None of these files is in the repository. A GitHub Actions workflow now runs the three checks.
 - **Files.** docs/offline-setup.md, CONTRIBUTING.md, new .gitlab-ci.yml and .gitlab/ if GitLab is the target

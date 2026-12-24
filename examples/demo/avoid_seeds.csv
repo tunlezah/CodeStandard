@@ -1,0 +1,16 @@
+id,lang,what,pattern,example,severity,allowed_in,scope,note
+S-001,python,eval or exec on dynamic input,\b(eval|exec)\s*\(,result = eval(expr),high,,code,Example seed. Replace with your own banned list.
+S-002,python,subprocess with shell=True,shell\s*=\s*True,"subprocess.run(cmd, shell=True)",high,,code,Example seed.
+S-003,python,pickle deserialisation,\bpickle\.loads?\s*\(,obj = pickle.loads(data),medium,**/tests/**,code,Example seed. allowed_in lists globs where hits are permitted.
+S-004,python,wildcard imports,^\s*from\s+\S+\s+import\s+\*,from os.path import *,low,,code,Example seed.
+S-005,c,unbounded string copies,\b(strcpy|strcat|sprintf|gets)\s*\(,"strcpy(dst, src);",high,,code,Example seed.
+S-006,go,TLS certificate checks switched off,\bInsecureSkipVerify\s*:\s*true\b,cfg := &tls.Config{InsecureSkipVerify: true},high,,code,Example seed.
+S-007,go,the unsafe package,\bunsafe\.(?:Pointer|Slice|String|Add)\b,p := unsafe.Pointer(&x),high,,code,Example seed.
+S-008,go,a command run through a shell,"\bexec\.Command(?:Context)?\(.*""(?:/bin/)?(?:ba)?sh""","cmd := exec.Command(""sh"", ""-c"", line)",high,,raw,"Example seed. scope raw reads the line as written, so the quoted shell name is seen."
+S-009,go,panic in place of a returned error,\bpanic\(,panic(err),medium,**/*_test.go,code,Example seed.
+S-010,rust,unsafe blocks,\bunsafe\s*\{,let value = unsafe { *ptr };,high,,code,Example seed.
+S-011,rust,mem::transmute,\bmem::transmute\b,let f: f32 = unsafe { std::mem::transmute(bits) };,high,,code,Example seed.
+S-012,rust,unwrap outside tests,\.unwrap\(\),let port = text.parse::<u16>().unwrap();,medium,**/tests/**;**/benches/**;**/examples/**,code,Example seed. Unit tests inside src/ are searched too; list their files in allowed_in.
+S-013,cpp,unbounded string copies,\b(strcpy|strcat|sprintf|gets)\s*\(,"strcpy(dst, src);",high,,code,Example seed.
+S-014,cpp,reinterpret_cast,\breinterpret_cast\s*<,auto header = reinterpret_cast<Header*>(buffer);,medium,,code,Example seed.
+S-015,cpp,a command run through the shell,(?<![\w.>])(?:std::)?system\s*\(,std::system(command.c_str());,high,,code,Example seed.

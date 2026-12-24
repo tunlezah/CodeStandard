@@ -1,15 +1,21 @@
 """Script measurement: glob matching, name classification, Python ast measures, masking, import cycles."""
 
+import csv
+import re
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from stdx.inventory import file_role
-from stdx.lang_c import measure_c
+from stdx import lang_c, lang_cpp
 from stdx.lang_python import chunk_python, import_graph, mask_python, measure_python
 from stdx.measure import file_name_answer, file_stats
-from stdx.util import glob_match, name_case, redact_secrets, window_chunks, write_text
+from stdx.languages import masked_lines, measure, repo_context
+from stdx.parse import pattern_problem
+from stdx.lexing import code_lines, line_starts
+from stdx.config import PACKAGE_DIR, load_questions
+from stdx.util import glob_match, k_prefixed, name_case, redact_secrets, split_lines, window_chunks, write_text
 
 SOURCE = '''"""Module docstring."""
 import os
@@ -101,6 +107,12 @@ class UtilTest(unittest.TestCase):
         self.assertEqual(file_role("src/latest.py", "python"), "src")
         self.assertEqual(file_role("CONTRIBUTING.md", "doc"), "doc")
 
+    def test_rust_test_files_beside_their_module_are_tests(self):
+        self.assertEqual(file_role("src/store/tests.rs", "rust"), "test")
+        self.assertEqual(file_role("src/store/codec_tests.rs", "rust"), "test")
+        self.assertEqual(file_role("src/latest.rs", "rust"), "src")
+        self.assertEqual(file_role("src/contests.rs", "rust"), "src")
+
     def test_file_name_answer(self):
         self.assertEqual(file_name_answer("src/load_config.py"), "snake_case")
         self.assertEqual(file_name_answer("src/load-config.js"), "kebab-case")
@@ -178,7 +190,7 @@ static int read_sensor(struct sensor_reading *out)
 
 class CTest(unittest.TestCase):
     def options(self, source, qid):
-        return {option for found, option, _, _ in measure_c(source)["answers"] if found == qid}
+        return {option for found, option, _, _ in lang_c.measure(source, "reader.c")["answers"] if found == qid}
 
     def test_measures_function_type_and_macro_names(self):
         self.assertEqual(self.options(C_SNAKE, "NAM-01"), {"snake_case"})
@@ -186,9 +198,15 @@ class CTest(unittest.TestCase):
         self.assertEqual(self.options(C_SNAKE, "NAM-04"), {"UPPER_SNAKE"})
 
     def test_camel_case_functions_and_pascal_case_types(self):
-        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
+        source = "typedef struct SensorReader SensorReader;\nint readSensor(int rawValue)\n{\n    return rawValue;\n}\n"
         self.assertEqual(self.options(source, "NAM-01"), {"camelCase"})
         self.assertEqual(self.options(source, "NAM-03"), {"PascalCase"})
+
+    def test_cpp_names_are_read_from_the_declarations(self):
+        source = "class SensorReader {};\nint readSensor(int rawValue)\n{\n    int scaledValue = rawValue;\n    return scaledValue;\n}\n"
+        answers = lang_cpp.measure(source, "reader.cc")["answers"]
+        found = {(qid, option) for qid, option, _, _ in answers if qid.startswith("NAM")}
+        self.assertEqual(found, {("NAM-01", "camelCase"), ("NAM-02", "camelCase"), ("NAM-03", "PascalCase")})
 
     def test_mixed_styles_are_both_reported(self):
         source = "int read_sensor(void)\n{\n    return 0;\n}\nint readSensor(void)\n{\n    return 0;\n}\n"
@@ -196,8 +214,9 @@ class CTest(unittest.TestCase):
 
     def test_answers_cite_a_real_line(self):
         lines = C_SNAKE.splitlines()
-        for qid, option, line, anchor in measure_c(C_SNAKE)["answers"]:
-            self.assertIn(anchor, lines[line - 1], (qid, option))
+        for qid, option, line, anchor in lang_c.measure(C_SNAKE, "reader.c")["answers"]:
+            if line:
+                self.assertIn(anchor, lines[line - 1], (qid, option))
 
     def test_names_in_comments_and_strings_are_not_counted(self):
         source = '/* int oldStyle(void) */\n// int otherStyle(void)\nconst char *text = "int inString(void)";\n'
@@ -216,3 +235,87 @@ class CTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PAGED = {
+    "python": "import os\n\x0c\ndef first():\n    return 1\n\n"
+              "label = 'a\u2028b'\n\ndef readValue():\n    row_count = 2\n",
+    "c": "#include <stdio.h>\n\x0c\nint first(void) {\n    return 1;\n}\n"
+         "\x0c\nint readValue(void) {\n    int rowCount = 2;\n}\n",
+    "cpp": "class Store {\x0c\n};\n\x0c\nint readValue() {\n    int rowCount = 2;\n    return rowCount;\n}\n",
+    "go": "package store\n\x0c\nfunc readValue() int {\n\trow_count := 2\n\treturn row_count\n}\n",
+    "rust": "\x0c\nfn read_value() -> i32 {\n    let rowCount = 2;\n    rowCount\n}\n",
+}
+
+
+class LineNumberTest(unittest.TestCase):
+    """A form feed, a vertical tab or a line separator ends no line: compilers, editors and ast agree."""
+
+    def test_only_a_newline_or_a_carriage_return_ends_a_line(self):
+        line = "a\x0cb\x0bc\x1cd\x85e\u2028f\u2029g"
+        self.assertEqual(split_lines(line + "\r\nh\ri\n"), [line, "h", "i"])
+        self.assertEqual([split_lines(text) for text in ("", "\n", "a", "a\n\n")], [[], [""], ["a"], ["a", ""]])
+        self.assertEqual(line_starts("a\x0c\nb\nc"), [0, 3, 5])
+        self.assertEqual(len(code_lines("int a;\x0c /* x\x0c */\nint b;\n", "c")), 2)
+
+    def test_every_script_answer_cites_the_line_that_holds_its_anchor(self):
+        for lang, text in PAGED.items():
+            lines = split_lines(text)
+            reading = measure(lang, text, f"src/store.{lang}", repo_context(lang, Path("."), []))
+            cited = [(qid, line, anchor) for qid, _, line, anchor in reading["answers"] if line and anchor]
+            with self.subTest(lang=lang):
+                self.assertTrue(any(anchor in ("readValue", "read_value") for _, _, anchor in cited))
+                for qid, line, anchor in cited:
+                    self.assertIn(anchor, lines[line - 1], (qid, line))
+
+    def test_python_masks_and_chunks_by_the_same_lines(self):
+        text = "x = 1\x0c  # note\ndef f():\n    return 'a\u2028b'  # end\n"
+        masked = mask_python(text)
+        self.assertEqual([len(line) for line in masked], [len(line) for line in split_lines(text)])
+        self.assertEqual([line.split() for line in masked], [["x", "=", "1"], ["def", "f():"], ["return"]])
+        text = PAGED["python"] + "\n\ndef last():\n    return 3\n"
+        lines = split_lines(text)
+        _, spans = chunk_python(text, 16)
+        self.assertEqual(spans[-1][1], len(lines))
+        self.assertEqual([lines[start - 1] for start, _ in spans[1:]], ["def readValue():", "def last():"])
+
+
+BANK = PACKAGE_DIR / "data" / "questions.csv"
+
+
+class ConstantNameTest(unittest.TestCase):
+    """NAM-04: a k before a capital, kMaxRows, is a constant style of its own in every language."""
+
+    SOURCES = {
+        "python": "kMaxRows = 10\nRETRY_LIMIT = 3\n",
+        "c": "static const int kMaxRows = 10;\nstatic const int RETRY_LIMIT = 3;\n",
+        "cpp": "constexpr int kMaxRows = 10;\nconstexpr int RETRY_LIMIT = 3;\n",
+        "go": "package store\n\nconst kMaxRows = 10\nconst RETRY_LIMIT = 3\n",
+        "rust": "const kMaxRows: usize = 10;\nconst RETRY_LIMIT: usize = 3;\n",
+    }
+
+    def test_a_k_before_a_capital_is_its_own_style(self):
+        for lang, text in self.SOURCES.items():
+            reading = measure(lang, text, f"src/store.{lang}", repo_context(lang, Path("."), []))
+            found = {(option, anchor) for qid, option, _, anchor in reading["answers"] if qid == "NAM-04"}
+            with self.subTest(lang=lang):
+                self.assertEqual(found, {("kPascalCase", "kMaxRows"), ("UPPER_SNAKE", "RETRY_LIMIT")})
+        self.assertIn("kPascalCase", next(q for q in load_questions([BANK]) if q["id"] == "NAM-04")["options"])
+        self.assertEqual([k_prefixed(name) for name in ("kMaxRows", "kHTTP", "kind", "k", "kMax_rows")],
+                         [True, True, False, False, False])
+
+
+class SeedListTest(unittest.TestCase):
+    """The demo's example seed list: one pattern per banned construct, in each language stdx reads."""
+
+    def test_every_seed_finds_its_own_example_where_it_searches(self):
+        path = Path(__file__).resolve().parent.parent / "examples" / "demo" / "avoid_seeds.csv"
+        with open(path, newline="", encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual({row["lang"] for row in rows}, {"python", "c", "cpp", "go", "rust"})
+        for row in rows:
+            with self.subTest(seed=row["id"]):
+                self.assertIsNone(pattern_problem(row["pattern"], row["example"]))
+                # a seed that searches code must find its example once comments and strings are blanked
+                lines = masked_lines(row["lang"], row["example"]) if row["scope"] == "code" else [row["example"]]
+                self.assertTrue(any(re.search(row["pattern"], line) for line in lines))

@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 examples/demo/work/
+tools/validate/rust/target/
+tools/validate/rust/.cargo/
+tools/validate/rust/Cargo.lock

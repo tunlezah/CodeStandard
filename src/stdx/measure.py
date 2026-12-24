@@ -6,9 +6,18 @@ from pathlib import Path
 
 from .config import PROMPT_OVERHEAD
 from .inventory import TEST_DIRS, in_scope, load_inventories
-from .lang_c import MEASURED as C_MEASURED, measure_c
-from .lang_python import import_graph, measure_python
-from .util import est_tokens, log, name_case, percentile, safe_read_text, write_json, write_jsonl, write_text
+from .languages import decided, import_graph, measure, measured, plain_file_name, repo_answers, repo_context
+from .util import (
+    est_tokens,
+    log,
+    name_case,
+    percentile,
+    safe_read_text,
+    split_lines,
+    write_json,
+    write_jsonl,
+    write_text,
+)
 
 # questions answered by script for every language
 MEASURED_ALL = {"NAM-05", "TST-01"}
@@ -67,7 +76,7 @@ def pinning_answers(root):
         if text is None:
             continue  # a link, or not a regular file: never read
         seen = Counter()
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(split_lines(text), 1):
             spec = line.split("#")[0].strip()
             if not spec or spec.startswith("-"):
                 continue
@@ -99,12 +108,98 @@ def build_outline(repo, files, symbols, imports, graph_lines, budget):
     return "\n".join(kept) + "\n"
 
 
+def language_graph(lang, root, file_imports):
+    """Return (summary, outline lines) for one language's import graph, or ({}, []) when there is none.
+
+    The summary counts the nodes and the imports between them and lists the import cycles and the
+    most imported nodes. The lines say the same to the model that reads the outline.
+    """
+    built = import_graph(lang, root, file_imports) if len(file_imports) > 1 else None
+    if built is None:
+        return {}, []
+    edges, cycles, unit = built
+    fan_in = Counter(target for targets in edges.values() for target in targets)
+    graph = {
+        "unit": unit,
+        "modules": len(edges),
+        "edges": sum(len(targets) for targets in edges.values()),
+        "cycles": cycles,
+        "top_fan_in": fan_in.most_common(5),
+    }
+    lines = [
+        f"{lang.upper()} IMPORT GRAPH: {graph['modules']} {unit}, {graph['edges']} internal imports, "
+        f"{len(cycles)} import cycles"
+    ]
+    lines += [f"cycle: {' <-> '.join(node or '.' for node in group)}" for group in cycles[:10]]
+    lines += [f"most imported: {node or '.'} (by {n} {unit})" for node, n in graph["top_fan_in"]]
+    return graph, lines
+
+
+def file_contexts(root, code):
+    """Return {language: repo_context()} for the languages of a repo's code files."""
+    listed = [(f["path"], f["lang"]) for f in code]
+    return {lang: repo_context(lang, root, listed) for lang in sorted({f["lang"] for f in code})}
+
+
+def file_answers(f, text, src_dirs, context):
+    """Return (reading, answers) for one code file.
+
+    reading is what measure() gives for the file. answers are its script answers as (question id,
+    option, line, anchor): the file name, where a test file lives, then what its reader found.
+    src_dirs are the directories that hold the repo's source files.
+    """
+    settled = decided(f["lang"])
+    found = []
+    option = file_name_answer(plain_file_name(f["lang"], f["path"]))
+    if option and "NAM-05" not in settled:
+        found.append(("NAM-05", option, 0, ""))
+    if f["role"] == "test" and "TST-01" not in settled:
+        found.append(("TST-01", test_location_answer(f["path"], src_dirs), 0, ""))
+    reading = measure(f["lang"], text, f["path"], context)
+    if reading:
+        found += reading["answers"]
+    return reading, found
+
+
+def build_answers(root, code):
+    """Return the answers read from a repo's dependency and build files as (file, question id, option,
+    line, anchor). file stands for the build file: its path, the language it serves and the role src."""
+    out = []
+    if any(f["lang"] == "python" for f in code):
+        for name, option, line, anchor in pinning_answers(root):
+            out.append(({"path": name, "lang": "python", "role": "src"}, "DEP-05", option, line, anchor))
+    for lang in sorted({f["lang"] for f in code}):
+        paths = [f["path"] for f in code if f["lang"] == lang]
+        for name, qid, option, line, anchor in repo_answers(lang, root, paths):
+            out.append(({"path": name, "lang": lang, "role": "src"}, qid, option, line, anchor))
+    return out
+
+
+def script_answers(root, code):
+    """Return every script answer for a repo's code files as (file, question id, option, line, anchor).
+
+    code are inventory entries; the answers are those stage 2 writes for them.
+    """
+    src_dirs = source_dirs(code)
+    contexts = file_contexts(root, code)
+    out = []
+    for f in code:
+        _, found = file_answers(f, safe_read_text(root, f["path"]) or "", src_dirs, contexts[f["lang"]])
+        out += [(f, *row) for row in found]
+    return out + build_answers(root, code)
+
+
+def source_dirs(code):
+    """Return the directories that hold a repo's non-test code files."""
+    return {"/".join(f["path"].split("/")[:-1]) for f in code if f["role"] != "test"}
+
+
 def measure_repo(ctx, inv):
     root = Path(inv["path"])
     files = in_scope(inv)
     code = [f for f in files if f["lang"] != "doc"]
-    src_dirs = {"/".join(f["path"].split("/")[:-1]) for f in code if f["role"] != "test"}
-    answers, symbols, imports, py_imports = [], {}, {}, {}
+    src_dirs = source_dirs(code)
+    answers, symbols, imports, read_imports = [], {}, {}, defaultdict(dict)
     stats = defaultdict(
         lambda: {
             "files": 0,
@@ -137,9 +232,10 @@ def measure_repo(ctx, inv):
             }
         )
 
+    contexts = file_contexts(root, code)
     for f in code:
         text = safe_read_text(root, f["path"]) or ""
-        lines = text.splitlines()
+        lines = split_lines(text)
         one = file_stats(lines, f["lang"])
         agg = stats[f["lang"]]
         agg["files"] += 1
@@ -149,52 +245,31 @@ def measure_repo(ctx, inv):
         agg["lengths"].update(one["lengths"])
         if one["indent"]:
             agg["indent"][one["indent"]] += 1
-        option = file_name_answer(f["path"])
-        if option:
-            answer(f, "NAM-05", option, 0, "")
-        if f["role"] == "test":
-            answer(f, "TST-01", test_location_answer(f["path"], src_dirs), 0, "")
-        if f["lang"] == "python":
-            measured = measure_python(text)
-            if measured is None:
-                agg["unparsed"] += 1
-                continue
-            for qid, opt, line, anchor in measured["answers"]:
-                answer(f, qid, opt, line, anchor)
-            agg["function_lines"] += measured["function_lines"]
-            symbols[f["path"]], imports[f["path"]] = measured["symbols"], measured["imports"]
-            py_imports[f["path"]] = measured["imports"]
-        elif f["lang"] in ("c", "cpp"):
-            measured = measure_c(text)
-            for qid, opt, line, anchor in measured["answers"]:
-                answer(f, qid, opt, line, anchor)
+        reading, found = file_answers(f, text, src_dirs, contexts[f["lang"]])
+        for qid, opt, line, anchor in found:
+            answer(f, qid, opt, line, anchor)
+        if reading is None:
+            agg["unparsed"] += 1
+            continue
+        if reading:
+            agg["function_lines"] += reading["function_lines"]
+        if reading and (reading["symbols"] or reading["imports"]):
+            symbols[f["path"]], imports[f["path"]] = reading["symbols"], reading["imports"]
+        else:  # no reader for this language, or one that does not list declarations: fall back to line patterns
             symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
             imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
-        else:
-            symbols[f["path"]] = [f"{m.group(1)} {m.group(2)}" for m in map(SYMBOL.match, lines) if m]
-            imports[f["path"]] = [m.group(1).strip() for m in map(IMPORT.match, lines) if m]
+        if reading:
+            read_imports[f["lang"]][f["path"]] = reading["imports"]
 
-    if any(f["lang"] == "python" for f in code):
-        pseudo = {"path": "", "lang": "python", "role": "src"}
-        for name, option, line, anchor in pinning_answers(root):
-            answer({**pseudo, "path": name}, "DEP-05", option, line, anchor)
+    for f, qid, option, line, anchor in build_answers(root, code):
+        answer(f, qid, option, line, anchor)
 
-    graph, graph_lines = {}, []
-    if len(py_imports) > 1:
-        edges, cycles = import_graph(py_imports)
-        fan_in = Counter(dst for targets in edges.values() for dst in targets)
-        graph = {
-            "modules": len(edges),
-            "edges": sum(len(t) for t in edges.values()),
-            "cycles": cycles,
-            "top_fan_in": fan_in.most_common(5),
-        }
-        graph_lines = [
-            f"PYTHON IMPORT GRAPH: {graph['modules']} files, {graph['edges']} internal imports, "
-            f"{len(cycles)} import cycles"
-        ]
-        graph_lines += [f"cycle: {' <-> '.join(group)}" for group in cycles[:10]]
-        graph_lines += [f"most imported: {path} (by {n} files)" for path, n in graph["top_fan_in"]]
+    graphs, graph_lines = {}, []
+    for lang, file_imports in sorted(read_imports.items()):
+        graph, lines_for_outline = language_graph(lang, root, file_imports)
+        if graph:
+            graphs[lang] = graph
+            graph_lines += lines_for_outline
 
     budget = ctx.cfg["call"]["code_tokens"]
     if ctx.prompt_budget is not None:
@@ -221,7 +296,8 @@ def measure_repo(ctx, inv):
         {
             "repo": inv["repo"],
             "languages": languages,
-            "import_graph": graph,
+            "import_graph": graphs.get("python", {}),
+            "import_graphs": graphs,
             "script_answers": len(answers),
             "outline_tokens": est_tokens(outline),
         },
@@ -241,11 +317,12 @@ def run_measure(ctx, only_repo=None):
 
 
 def is_script_measured(question, lang):
-    """True when stage 2 answers this question for this language, so no model call is needed."""
+    """True when no model call is needed for this question in this language.
+
+    Either stage 2 answers it, or the language itself settles it and there is no practice to find.
+    """
+    if question["id"] in decided(lang):
+        return True
     if question["source"] != "script":
         return False
-    from .lang_python import MEASURED as python_measured
-
-    return question["id"] in MEASURED_ALL or (
-        lang == "python" and question["id"] in python_measured
-    ) or (lang in ("c", "cpp") and question["id"] in C_MEASURED)
+    return question["id"] in MEASURED_ALL or question["id"] in measured(lang)

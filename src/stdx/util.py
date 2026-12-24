@@ -53,6 +53,20 @@ def est_tokens(text):
     return len(text) // 3 + 1
 
 
+# what ends a line of a file: a newline, a carriage return or both. Compilers, editors, git and Python's ast count
+# lines so; str.splitlines() also ends one at a form feed, a vertical tab, \x1c to \x1e, \x85, \u2028 and \u2029,
+# which would put every line after a page break of an old C file one off from what its reader sees
+NEWLINE = re.compile(r"\r\n|\r|\n")
+
+
+def split_lines(text):
+    """Return the lines of text without their ends, as str.splitlines() does, a line ending only at NEWLINE."""
+    lines = NEWLINE.split(text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def read_text(path):
     return Path(path).read_text(encoding="utf-8", errors="replace")
 
@@ -181,6 +195,12 @@ def name_case(name):
     if n.islower():
         return "neutral"
     return "PascalCase" if n[0].isupper() else "camelCase"
+
+
+def k_prefixed(name):
+    """Return True when a constant's name is a k before a capitalised name with no underscore, kMaxRows or
+    kURL, as Google's C++ style names constants."""
+    return name[:1] == "k" and "_" not in name and name_case(name[1:]) in ("PascalCase", "UPPER_SNAKE")
 
 
 def window_chunks(lines, max_tokens, first=1):

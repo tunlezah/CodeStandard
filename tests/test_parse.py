@@ -95,6 +95,26 @@ class ParseObserveTest(unittest.TestCase):
                 self.assertEqual(rejects[0]["reason"], reason)
         self.assertIsNone(find_anchor({41: "def load_config(path):"}, 41, "def"))
 
+    def test_a_keyword_of_go_rust_or_cpp_cannot_identify_the_line(self):
+        linemap = {
+            7: "\tdefer f.Close()",
+            8: "\tfor i := range items {",
+            9: "    let mut count = match kind {",
+            10: "    unsafe { ptr.read() }",
+            11: "constexpr int kLimit = 4;",
+            12: "template <typename T> T* make() noexcept { return nullptr; }",
+        }
+        keywords = [
+            (7, "defer"), (8, "range"), (9, "mut"), (9, "match"), (10, "unsafe"), (11, "constexpr"),
+            (12, "typename"), (12, "noexcept"), (12, "nullptr"),
+        ]
+        for line, word in keywords:
+            with self.subTest(word=word):
+                self.assertIsNone(find_anchor(linemap, line, word))
+        for line, anchor in {7: "f.Close()", 8: "range items", 9: "mut count", 11: "kLimit"}.items():
+            with self.subTest(anchor=anchor):
+                self.assertEqual(find_anchor(linemap, line, anchor), line)
+
     def test_the_example_lines_in_the_prompt_are_refused_when_copied(self):
         prompt = (PACKAGE_DIR / "prompts" / "observe_user.txt").read_text(encoding="utf-8")
         example = [line for line in prompt.split("\nEXAMPLE", 1)[1].splitlines() if line[:2] in ("A|", "N|")]

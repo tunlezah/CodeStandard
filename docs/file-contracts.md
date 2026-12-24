@@ -10,7 +10,8 @@ cross-checks the ids between files.
   metrics/<repo>.json            measured formatting facts and the Python import graph
   metrics/<repo>.answers.jsonl   script answers, same row shape as obs/answers.jsonl
   plan/outline/<repo>.txt        the outline unit: directories, import graph, symbols, imports
-  plan/units.jsonl               one row per unit (a file, or a chunk of a large file)
+  plan/units.jsonl               one row per unit (a file, or a chunk of a large file); a unit's role is its
+                                 file's, or `test` for a test module written inside a source file
   plan/calls.jsonl               one row per model call: id, round, lens, unit ids, question ids, parent
   obs/raw/<call_id>.txt          model output exactly as returned; never edited
   obs/answers.jsonl              accepted A lines
@@ -28,6 +29,7 @@ cross-checks the ids between files.
   draft/rules.jsonl              model-written title, rule and detail per rule
   checkpoints/A_review.md        generated sheet for Checkpoint A
   checkpoints/B_review.md        generated sheet for Checkpoint B
+  checkpoints/decisions.template.toml  generated: each Checkpoint B decision, commented out
   checkpoints/decisions.toml     written by a person at Checkpoint B
   checkpoints/<A|B|C>.approved   written by `stdx approve`
   calls/in, calls/out            prompt and answer files in `files` mode
@@ -52,10 +54,10 @@ Only regular files inside a repo are read. A symbolic link is never followed or 
 a directory or one part of a longer path, and neither is anything that is not a regular file. Each
 inventory counts the links it skipped in `skipped_links`, and Checkpoint A lists the repos that have any.
 
-A model answer about a Python unit carries `anchor_in`: `comment_or_string` when the anchor lies wholly
-inside a comment or a string, so the answer rests on what that text says, and `code` when any part of it
-is code. It is empty for other languages, for answers without a line, and when the anchor cannot be placed
-on the unmasked line. Each `tallies/tallies.json` entry counts the first kind in `comment_anchored_answers`.
+A model answer about a Python, C, C++, Go or Rust unit carries `anchor_in`: `comment_or_string` when the
+anchor lies wholly inside a comment or a string, so the answer rests on what that text says, and `code`
+when any part of it is code. It is empty for other languages, for answers without a line, and when the
+anchor cannot be placed on the unmasked line. Each `tallies/tallies.json` entry counts the first kind in `comment_anchored_answers`.
 
 In each `tallies/tallies.json` entry, `production_repos` is the number of production repos that can vote
 on that language: those with at least `thresholds.min_files_per_repo` in-scope files in it (every production
@@ -70,6 +72,15 @@ findings; a person records `accept`, `reject`, or `revise`, owner, rationale, ap
 exceptions with reasons, strength, and evidence provenance. Only accepted or revised entries appear in generated policy guidance.
 An `advisory` entry does not block; a `check` entry names one of the built-in conformance checks.
 `python_max_line_length` takes its limit from `"params": {"limit": N}` in the same `enforcement` object.
+`measured` works in every language stdx reads: it runs the measure stage's scripts over the target repo
+and reports each script answer to the rule's question that is not the option the rule asks for. Its params
+are `"option"`, the option the rule asks for; `"accept"`, a list of other options that also pass, such as
+`not_used` for a rule that asks a `goto` to jump to a cleanup label; and `"question"`, which defaults to the
+question id after the colon of a `language:question id` rule id. The question must be one a script answers
+in each language the rule applies to, so a question the model answers stays advisory. `stdx policy-check`
+checks the question, the options and the languages against the question bank. Every check reads only the
+target repo's code files that inventory would put in scope: not those `exclude_globs` names, and not
+generated, minified, binary or large files.
 `stdx policy-check` validates it, `stdx policy-render` writes `out/APPROVED_POLICY.md` and `out/AGENTS.md`,
 and `stdx conform --target-repo PATH` runs only explicit blocking checks.
 
@@ -105,13 +116,22 @@ Avoid candidates use four labelled lines per block: `CANDIDATE`, `BASIS`, `PATTE
 
 Columns: `id, lens, applies_to, source, lang, question, options`.
 
-- `applies_to`: `src`, `test`, `any` or `outline`.
-- `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked.
-- `lang`: empty for every language, or one language name for a language-pack question.
+- `applies_to`: `src`, `test`, `any`, `outline` or `repo`. A `repo` question has one answer for each repo
+  or module, read by a script from a manifest such as `go.mod`, `Cargo.toml`, `requirements.txt` or
+  `CMakeLists.txt`, from a crate's root file, or from the layout of its files. It is never asked of the model
+  about source code, only about a contributor guide, and one answer is enough for a repo to vote.
+- `source`: `script` means stage 2 answers it where a measurer exists; otherwise the model is asked. A
+  question can be script-answered in one language and model-answered in another.
+- `lang`: empty for every language, or one language name for a language-pack question. Pack ids carry the
+  language: `GO-01`, `RS-01` and so on.
 - `options`: separated by `;`. A trailing `*` marks an option that means "not there".
 - There is no "mixed" option. When a unit shows two styles the model writes two lines.
 
 ## avoid_seeds.csv
+
+The team's list of banned constructs, read only when `paths.avoid_seeds` names it; a run without one has
+no seeded items. Every item on it is reported as **Prohibited (declared)**, so it must hold the team's own
+bans, not examples. `examples/demo/avoid_seeds.csv` is the demo's.
 
 Columns: `id, lang, what, pattern, example, severity, allowed_in, scope, note`.
 
@@ -135,7 +155,9 @@ confirmed = true
 resolution = "keep rule and fix code"
 ```
 
-`checkpoints/B_review.md` lists every key that needs a decision.
+`checkpoints/B_review.md` lists every key that needs a decision, and `checkpoints/decisions.template.toml`
+holds each one commented out, with the options or resolutions it takes and `CHOOSE` where a value must be
+picked. Copy it to `decisions.toml` and uncomment what you decide; a `CHOOSE` left in is refused.
 
 The file is checked whenever it is read, and a problem stops the stage with the file name and the key:
 

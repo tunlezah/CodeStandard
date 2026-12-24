@@ -22,7 +22,8 @@ Then, in the GitLab project:
    copy of the file first.
 2. **CI**: `.gitlab-ci.yml` needs a runner that has an image with Python 3.11 or newer. Set the CI variable
    `STDX_CI_IMAGE` to an image in your internal registry. No job downloads anything.
-3. **Templates**: issue and merge request templates in `.gitlab/` are picked up automatically.
+3. **Templates**: `.gitlab/` holds an issue template and a merge request template, which GitLab offers when
+   an issue or a merge request is created.
 
 ## Requirements
 
@@ -92,6 +93,51 @@ best-effort filter. Run the agent CLI in a sandbox with access only to its promp
 shell/tools, and no write access to `checkpoints/` or the source repositories. Create the answer file
 only after the complete response is ready; empty files remain pending. Treat every answer as untrusted:
 `stdx` parses it before use.
+
+## Checking merge requests against the approved rules
+
+Once owners have accepted rules in `policy/rules.json` and `stdx policy-check` passes, `stdx conform` can
+check each merge request of a repository against them. It reads the repository's files as the measure stage
+does, with no model and no `git`, and writes nothing. The job's image needs three things:
+
+- Python 3.11 or newer;
+- this source tree, at `/opt/stdx` below;
+- the standard, at `/opt/standard` below: the `stdx.toml` of the run the rules came from and the approved
+  `policy/rules.json`. The config supplies the areas, the `exclude_globs` and the question bank; the
+  repository paths it names need not exist in the image.
+
+Build the image in your internal registry, rebuild it when the owners change the rules, and set
+`STDX_CI_IMAGE` to it in the repository's or the group's CI/CD variables. Then add this job to the
+repository's `.gitlab-ci.yml`:
+
+```yaml
+conform:
+  stage: test
+  image: $STDX_CI_IMAGE
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - >
+      python3 /opt/stdx/bin/stdx --config /opt/standard/stdx.toml conform
+      --rules /opt/standard/policy/rules.json --target-repo "$CI_PROJECT_DIR"
+```
+
+The job fails with exit code 1 when a file breaks an accepted rule whose enforcement is a check, and
+prints each place as `path:line: rule: message`; line 0 means the whole file. Under a rule `c:NAM-01` that
+asks for `snake_case`, a repository with one camelCase function declared in a header and defined in a
+source file gives:
+
+```text
+include/sensor.h:1: c:NAM-01: NAM-01 is camelCase at 'readSensor'; the rule accepts snake_case
+src/sensor.c:3: c:NAM-01: NAM-01 is camelCase at 'readSensor'; the rule accepts snake_case
+conform: 0 advisory rules; 2 blocking findings
+```
+
+A missing or invalid rules file, or a config with no `[[repos]]`, also fails the job with exit code 1 and
+a message that says what to fix. Accepted rules with no check are listed as advisory and never fail it.
+For a rule the code cannot meet yet, add an exception for the paths it should not hold, or make its
+enforcement advisory until it can.
 
 ## Reproducibility
 

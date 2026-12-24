@@ -51,6 +51,30 @@ the prompts and the model settings are unchanged; change any of them and it is a
 `<workdir>/out/`:
 `CODING_STANDARD.md`, `deviations.csv`, `run_report.md`, `manifest.json`.
 
+## Languages
+
+Scripts read Python, Go, Rust, C and C++ without a compiler and answer every question that needs no
+judgement, so the model is asked only the rest. A question the language itself settles, such as how Go
+marks an exported name, is not asked at all. Files in other languages, such as Java or JavaScript, get
+script answers for their file names and test locations, and the model is asked the rest.
+
+| | Python | Go | Rust | C | C++ |
+| --- | --- | --- | --- | --- | --- |
+| Read by | Python's own `ast` | stdx's lexer and declaration reader | the same | the same, as written: macros are not expanded | the same as C |
+| Questions asked of its code | 71 | 88 | 96 | 95 | 86 |
+| of them in the language's own pack | 0 | 17 | 25 | 24 | 15 |
+| answered by script | 9 | 28 | 43 | 43 | 37 |
+| settled by the language | 0 | 6 | 6 | 5 | 1 |
+| asked of the model | 62 | 54 | 47 | 47 | 48 |
+| A large file is split at | top-level definitions | top-level declarations | items | top-level declarations | top-level declarations |
+| Import graph between | files | packages | module files | a source file with its header | the same as C |
+| Dependency pins read from | `requirements*.txt` | `go.mod` | `Cargo.toml` | CMake, Meson, Conan, vcpkg, Bazel, autoconf and `.gitmodules` | the same as C |
+| Reader checked against | — | `go/parser` | `syn` | libclang | libclang |
+
+`tools/validate/` holds the checks of each reader against its language's own parser, and the results.
+Any rule a script answers, in any of these languages, can block `stdx conform` once an owner accepts it
+with a `measured` check (`docs/file-contracts.md`).
+
 ## Commands
 
 | Command | What it does |
@@ -87,8 +111,8 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 | Path | Contents |
 | --- | --- |
 | `src/stdx/` | The tool. One module per stage. |
-| `src/stdx/data/questions.csv` | The question bank: 71 closed questions in nine lenses. |
-| `src/stdx/data/avoid_seeds.csv` | Example banned-construct list. Replace it with yours. |
+| `src/stdx/data/questions.csv` | The question bank: 152 closed questions in nine lenses, 71 for every language and packs for Go, Rust, C and C++. |
+| `examples/demo/avoid_seeds.csv` | Example banned-construct list, used by the demo. Name your own in `paths.avoid_seeds`. |
 | `src/stdx/prompts/` | The prompt templates. |
 | `src/stdx/schemas/` | JSON Schemas for every working file. |
 | `tests/` | Unit and end-to-end tests. Standard library `unittest`. |
@@ -96,10 +120,13 @@ usable answer (above `thresholds.stage_stop_unanswered_share`; failed calls coun
 | `docs/` | Design, decisions, pilot, file contracts, offline setup, review response, backlog. |
 | `issues/issues.csv` | The open backlog items, ready for GitLab's issue import. |
 | `AGENTS.md` | Rules for coding agents and small models working on this repo. |
+| `.gitlab-ci.yml`, `.github/workflows/ci.yml` | CI for GitLab and GitHub: the three checks `AGENTS.md` names. |
+| `.gitlab/`, `.github/pull_request_template.md` | Issue and merge request templates. |
 
 ## What it does not do
 
 Source observations do not establish review, release, security process, operations or other policy. See
 `docs/scope-decisions.md` for owner input that remains open. Observed findings become enforceable policy
 only after an owner records a decision in the separate policy file. Only the built-in Python naming and
-line-length checks currently block conformance; other accepted rules remain advisory.
+line-length checks, and `measured` checks of rules on questions a script answers in any language, block
+conformance; other accepted rules remain advisory.

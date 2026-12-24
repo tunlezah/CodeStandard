@@ -326,7 +326,7 @@ def load_questions(paths):
                     problems.append("duplicate id")
                 if question["lens"] not in LENS_NAMES:
                     problems.append("unknown lens")
-                if question["applies_to"] not in ("src", "test", "any", "outline"):
+                if question["applies_to"] not in ("src", "test", "any", "outline", "repo"):
                     problems.append("bad applies_to")
                 if question["source"] not in ("model", "script"):
                     problems.append("bad source")
@@ -359,7 +359,8 @@ class Ctx:
 
     @property
     def seeds_path(self):
-        return Path(self.cfg["paths"]["avoid_seeds"] or PACKAGE_DIR / "data" / "avoid_seeds.csv")
+        """Return the team's list of banned constructs, or None when the config names none."""
+        return Path(self.cfg["paths"]["avoid_seeds"]) if self.cfg["paths"]["avoid_seeds"] else None
 
     @property
     def prompts_dir(self):

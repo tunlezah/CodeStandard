@@ -6,7 +6,7 @@ stopped run resumes by simply running the stage again.
 
 from concurrent.futures import ThreadPoolExecutor
 
-from .lang_python import mask_python
+from .languages import masked_lines
 from .model import make_model
 from .parse import anchor_place, parse_observe
 from .prompts import file_lines, render_observe, render_units
@@ -25,18 +25,19 @@ def _load(ctx):
 
 
 def anchored_in(ctx, unit, answer, masked):
-    """Where a Python answer's anchor lies: 'code', 'comment_or_string', or '' when that is not checked.
+    """Where an answer's anchor lies: 'code', 'comment_or_string', or '' when that cannot be checked.
 
-    masked caches each file's lines with comments and strings blanked out.
+    masked caches each file's lines with comments and strings blanked out; None for a language
+    stdx has no lexer for.
     """
-    if unit["lang"] != "python" or not answer["line"]:
+    if not answer["line"]:
         return ""
     key = (unit["repo"], unit["path"])
     lines = file_lines(ctx, *key)
     if key not in masked:
-        masked[key] = mask_python("\n".join(lines))
+        masked[key] = masked_lines(unit["lang"], "\n".join(lines))
     number = answer["line"]
-    if number > len(lines) or number > len(masked[key]):
+    if masked[key] is None or number > len(lines) or number > len(masked[key]):
         return ""
     return anchor_place(answer["anchor"], lines[number - 1], masked[key][number - 1])
 
